@@ -21,3 +21,4 @@ tags = ["generative", "groovebox"]
 install = "https://doctorhobel.github.io/frost-1/install/"
 screenshot = "docs/img/screen-song.png"
 font_full = ["M", "L"]        # Kleinbuchstaben auch in den grossen Schriften (Logo, Akkorde)
+lcd_panel = true               # M-VAVEs eigenes Display-Setup: noetig fuer die neueren FM-1 (M-VAVE-Logo), sonst blasse Farben oder schwarz

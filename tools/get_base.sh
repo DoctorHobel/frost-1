@@ -7,7 +7,7 @@
 set -e
 cd "$(dirname "$0")/.."
 FM1_BASE_URL="https://github.com/charlesvestal/fm1-base"
-FM1_BASE_COMMIT="3ae2a65ddd02e15bf9ce925b5a7136d5d207ee25"   # 2026-11-06; darin felucca-bsp f878800
+FM1_BASE_COMMIT="0a31f39f6cf4d263e34debda6ebf03375c799ffb"   # 2026-11-29; darin felucca-bsp 7a9d4da (neuere FM-1: Display-Setup von M-VAVE)
 
 if [ -f base/tools/build.py ]; then
     echo "get_base.sh: base/ ist schon da"
