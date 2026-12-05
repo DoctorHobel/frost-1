@@ -114,3 +114,49 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh release edit "$GITHUB_REF_NAME" --draft=false
+
+  # Die Installationsseite (GitHub Pages: https://doctorhobel.github.io/frost-1/), nur bei einem Release-Tag:
+  # Startseite, Installer mit dem signierten Paket dieses Releases, Emulator (fm1-base tools/make_site.py).
+  # Landet im Branch gh-pages. Einmalig nötig: Settings -> Pages -> Branch: gh-pages, / (root).
+  site:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: build/attested
+      - name: Build the site
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          python3 -m pip install -q Pillow
+          sudo apt-get install -y -qq libfribidi0
+          sh tools/get_base.sh
+          # Emscripten für den Emulator, feste Version (wie fm1-base template)
+          git clone -q https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          git -C "$RUNNER_TEMP/emsdk" checkout -q a2b92777574c2feda07994cd4f1079a3dfc151f8   # emsdk 6.0.10
+          "$RUNNER_TEMP/emsdk/emsdk" install 6.0.10
+          "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.10
+          set +u; source "$RUNNER_TEMP/emsdk/emsdk_env.sh"; set -u
+          ./build.sh --web --release "$version"
+          (cd build/attested && sha256sum --check SHA256SUMS)
+          pkg="build/attested/build/release-assets/FROST-1-$version.fwsc"
+          python3 base/tools/make_site.py app "$pkg" "$version" build/site
+      - name: Push the site to gh-pages
+        run: |
+          set -euo pipefail
+          cd build/site
+          touch .nojekyll
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Seite für FROST-1 ${GITHUB_REF_NAME#v} (aus ${GITHUB_SHA::7})"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" gh-pages
