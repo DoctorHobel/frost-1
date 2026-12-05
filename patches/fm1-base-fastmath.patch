@@ -1,0 +1,13 @@
+diff --git a/include/fastmath.h b/include/fastmath.h
+index 8a6aded..7a42ef6 100644
+--- a/include/fastmath.h
++++ b/include/fastmath.h
+@@ -55,7 +55,7 @@ static inline float fm_exp2_nf(int32_t n, float f)
+     p = p * f + 6.931472057e-01f;
+     p = p * f + 1.0f;
+     b.f = p;
+-    b.i += n << 23;
++    b.i += (int32_t)((uint32_t)n << 23);
+     return b.f;
+ }
+ 

@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: MPL-2.0
+# FROST-1 BETA: die Firmware auf GitHub bauen. Aus der Vorlage von fm1-base (template/.github/workflows/release.yml),
+# mit dem gemeinsamen FM-1-Builder (zvenson/fm1-build), der JieLis Toolchain und das AC79-SDK holt und die Pakete
+# signiert.
+#
+#   Testbuild: bei jedem Hochladen auf main und von Hand (Actions -> FROST-1 BETA -> Run workflow).
+#              Ergebnis: FROST-1-BETA.fwsc im Artefakt "packages" des Laufs (keine Veröffentlichung).
+#   Release:   ein Tag wie v0.1-beta. Ergebnis: eine Vorab-Version (Pre-release) mit FROST-1-0.1-beta.fwsc.
+name: FROST-1 BETA
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+    paths-ignore: ['README.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frost-1-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Prepare a draft without replacing a public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: FROST-1
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/tags/* ]]; then exit 0; fi
+          version=${GITHUB_REF_NAME#v}
+          [[ "$version" =~ ^[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]{1,2})?(-[A-Za-z0-9]+)?$ ]]
+          flags=(--prerelease=false)
+          if [[ "$version" == *-* ]]; then flags=(--prerelease --latest=false); fi
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            [[ "$draft" == true ]] || { echo 'Refusing to rebuild a public release'; exit 1; }
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+              --title "$TITLE $version" --generate-notes "${flags[@]}"
+          fi
+
+  firmware:
+    needs: prepare
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      sdk: true
+      tests-block: true
+      build: |
+        set -euo pipefail
+        pkg=frost
+        # fm1-base mit felucca-bsp in der getesteten Version, dazu patches/
+        sh tools/get_base.sh
+        # die OpenType-Funktionen der Schriften (base/tools/gen_font.py): Pillows raqm braucht FriBiDi
+        sudo apt-get install -y -qq libfribidi0
+        python3 -c "from PIL import features; assert features.check('raqm'), 'Pillow without raqm'"
+        mkdir -p build/release-assets
+        if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          version=${GITHUB_REF_NAME#v}
+          ./build.sh --release "$version"
+          cp "app/build/$pkg-$version.fwsc" "build/release-assets/FROST-1-$version.fwsc"
+          cp "app/build/$pkg.bin" "build/release-assets/FROST-1-$version-app.bin"
+          cp "app/build/$pkg-$version.fwsc" "app/build/$pkg.fwsc"
+        else
+          ./build.sh
+          cp "app/build/$pkg.fwsc" build/release-assets/FROST-1-BETA.fwsc
+          cp "app/build/$pkg.bin" build/release-assets/FROST-1-BETA-app.bin
+        fi
+        cp app/build/firmware.json build/release-assets/
+      test: |
+        set -euo pipefail
+        [ -f app/build/frost.fwsc ]
+        sh tests/run_tests.sh
+      packages: build/release-assets/*
+
+  verify:
+    needs: firmware
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: build/attested
+      - name: Verify checksums and signed source provenance
+        working-directory: build/attested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          sha256sum --check SHA256SUMS
+          for package in build/release-assets/*.fwsc build/release-assets/*-app.bin build/release-assets/firmware.json; do
+            gh attestation verify "$package" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow zvenson/fm1-build/.github/workflows/build.yml \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          done
+      - name: Publish the verified draft
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false

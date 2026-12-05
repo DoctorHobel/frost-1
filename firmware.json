@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "frost",
+  "name": "FROST-1",
+  "author": "Jaroslaw Kollar",
+  "license": "MPL-2.0",
+  "tagline": "Black-Metal-Generator fuer das FM-1",
+  "description": "FROST-1 macht das M-VAVE FM-1 zu einem Black-Metal-Generator: Riffs, Drums, Bass und Atmo spielen von selbst, Song fuer Song, in acht Stilen. Tremolo-Halten, Riff-Rekorder, Arrangeur, 27 Effekte.",
+  "tags": ["generative", "groovebox"],
+  "install": "https://doctorhobel.github.io/frost-1/install/",
+  "source": "https://github.com/DoctorHobel/frost-1",
+  "screenshot": "docs/img/screen-song.png",
+  "hardware": {
+    "models": ["FM-1"],
+    "flash": ["856014", "B36014"],
+    "features": ["usb-audio-in", "screen-reader"]
+  },
+  "credits": "Auf fm1-base (Charles Vestal) und felucca-bsp (Leo Kuroshita, Huegelton Instruments)."
+}

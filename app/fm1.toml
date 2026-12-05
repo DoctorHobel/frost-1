@@ -1,0 +1,23 @@
+# FROST-1: die Build-Einstellungen (fm1-base tools/build.py: ./build.sh)
+name = "FROST"                 # die Dateien des Builds: frost.fwsc, frost-X.Y.fwsc
+id_prefix = "FM-1_66"          # Paket-Identität: dev FM-1_6600, Releases FM-1_66XXYYZZ
+usb_manufacturer = "FROST-1"
+usb_product = "FROST-1 BETA"
+ble = false                    # kein Funk
+usb_audio_in = true            # das FM-1 über USB aufnehmen
+usb_audio_out = false
+headphones = true              # die Buchse: Lautsprecher-Modus, wenn nichts steckt
+words = "words.tsv"
+include = ["dsp"]
+o2 = ["dsp/frost.c"]           # die Engine bei -O2
+# die Seite (lokale Installationsseite)
+tagline = "Black-Metal-Generator fuer das FM-1"
+repo = "https://github.com/DoctorHobel/frost-1"
+licence = "MPL-2.0"
+credits = "Auf fm1-base (Charles Vestal) und felucca-bsp (Leo Kuroshita, Huegelton Instruments)."
+author = "Jaroslaw Kollar"
+description = "FROST-1 macht das M-VAVE FM-1 zu einem Black-Metal-Generator: Riffs, Drums, Bass und Atmo spielen von selbst, Song fuer Song, in acht Stilen. Tremolo-Halten, Riff-Rekorder, Arrangeur, 27 Effekte."
+tags = ["generative", "groovebox"]
+install = "https://doctorhobel.github.io/frost-1/install/"
+screenshot = "docs/img/screen-song.png"
+font_full = ["M", "L"]        # Kleinbuchstaben auch in den grossen Schriften (Logo, Akkorde)

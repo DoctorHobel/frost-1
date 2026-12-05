@@ -1,0 +1,60 @@
+# FROST-1: Rundgang durch alle Seiten, mit Bildern
+wait 3000
+shot song.png
+expect playing 1
+tap HOME
+wait 300
+shot album.png
+tap ENV
+wait 300
+shot gtr.png
+turn K1 5
+wait 300
+shot gtr_turned.png
+tap ARP
+wait 300
+key 11 down
+wait 1500
+shot play_hold.png
+expect keys_own 1
+key 11 up
+tap ARP
+wait 300
+shot rec.png
+tap LFO
+wait 300
+shot bass.png
+tap SEQ
+wait 400
+shot drums.png
+tap SEL
+wait 300
+shot room.png
+tap GLO
+wait 300
+shot setup.png
+tap GLO
+tap GLO
+wait 300
+shot guide.png
+tap FX
+wait 300
+key 22 down
+wait 800
+shot fx.png
+key 22 up
+tapkey 4
+wait 500
+shot fx2.png
+tap FX
+tap HOME
+tap HOME
+tap HOME
+wait 400
+shot pic.png
+tap PLAY
+wait 300
+turn PRESET 3
+wait 1500
+shot style.png
+expect style 3

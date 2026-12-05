@@ -1,0 +1,7 @@
+base/
+app/build/
+app/web/
+build/
+__pycache__/
+*.pyc
+.DS_Store
