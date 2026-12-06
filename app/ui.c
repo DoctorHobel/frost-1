@@ -703,18 +703,31 @@ static void draw_song(void)
     }
     /* Feel und Akkorde */
     cv_text(4, 26, &FONT_B, EN_FEEL_NAME[en_st.feel % FE_N], en_st.feel == FE_BLAST ? C_WHITE : C_HI);
-    {                                                  /* Tonart und Akkordfolge, rechts */
+    int right = 236;
+    {                                                  /* Tonart und Skala (des Stils), rechts */
         char k[24];
         k[0] = 0;
         t_cat(k, NOTE_NAME[ui_root() % 12]);
-        t_cat(k, proj.par[P_PROG] > 0 ? " FOLGE " : " AUTO");
-        if (proj.par[P_PROG] > 0) { char n[4]; t_int(n, proj.par[P_PROG]); t_cat(k, n); }
-        cv_text(236 - text_w(&FONT_XS, k), 31, &FONT_XS, k, C_GRAY);
+        t_cat(k, " ");
+        t_cat(k, EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]);
+        right = 236 - text_w(&FONT_XS, k);
+        cv_text(right, 31, &FONT_XS, k, C_GRAY);
     }
-    x = 78;
-    for (i = 0; i < en_st.chord_n && i < 4; i++) {
-        chord_name(en_st.chord_root[i], t);
-        x = cv_text(x, 27, &FONT_S, t, i == en_st.chord_i ? C_WHITE : C_DIM) + 6;
+    {   /* die Akkorde zwischen Feel und Skala: passen sie nicht, kleiner und enger */
+        char n[4], cn[4][12];
+        int nc = en_st.chord_n < 4 ? en_st.chord_n : 4, w = 0, gap = 6;
+        const felucca_font_t *f = &FONT_S;
+        n[0] = 0;
+        if (proj.par[P_PROG] > 0) t_int(n, proj.par[P_PROG]);   /* eine feste Folge: ihre Nummer davor (Auto: nichts) */
+        for (i = 0; i < nc; i++) chord_name(en_st.chord_root[i], cn[i]);
+        for (i = 0; i < nc; i++) w += text_w(f, cn[i]) + gap;
+        if (n[0]) w += text_w(&FONT_XS, n) + 5;
+        if (78 + w > right - 4) { f = &FONT_XS; gap = 4; w = 0; for (i = 0; i < nc; i++) w += text_w(f, cn[i]) + gap; if (n[0]) w += text_w(&FONT_XS, n) + 4; }
+        x = 78;
+        if (78 + w > right - 4) x = right - 4 - w;            /* (noch zu breit: nach links, ins Feel hinein ist frei genug) */
+        if (n[0]) x = cv_text(x, 31, &FONT_XS, n, C_GRAY) + (f == &FONT_S ? 5 : 4);
+        for (i = 0; i < nc; i++)
+            x = cv_text(x, f == &FONT_S ? 27 : 30, f, cn[i], i == en_st.chord_i ? C_WHITE : C_DIM) + gap;
     }
     cv_blit(0, 124);
 }
