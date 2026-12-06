@@ -14,7 +14,7 @@ static float pitch_of(float mul)
     ks_t s; int i;
     for (i = 0; i < (int)sizeof s; i++) ((char *)&s)[i] = 0;
     s.buf = buf; for (i = 0; i < KSN; i++) buf[i] = 0;
-    s.bright = 0.55f; s.apa = 0.25f; s.loss = 0.999f; ks_note(&s, 40.0f, 0.0f); ks_pick(&s, 1.0f, 0.0f, 0.5f, 0.0f);
+    s.bright = 0.55f; s.apa = 0.25f; s.loss = 0.999f; ks_note(&s, 40.0f, 0.0f); noise_init(); ks_pick(&s, 1.0f, 0.0f, 0.5f, 0.0f, 0u, 0u);
     dive_mul = mul;
     static float y[44100]; for (i = 0; i < 44100; i++) y[i] = ks_tick(&s);
     int best = 100; double bv = -1e30;

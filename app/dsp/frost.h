@@ -158,5 +158,7 @@ extern volatile en_state_t en_st;
 void en_title(uint32_t seed, int style, char *buf, int n);
 /* das Drum-Raster eines Feels in einer Taktart (Bits = 16tel), wie die Engine es spielt */
 void en_drum_rows(int feel, int meter, uint16_t *kick, uint16_t *snare, uint16_t *cym);
+/* der zweite Kern für die Gitarren (fm1-base plat_cpu2_run/plat_cpu2_wait); ohne Aufruf rechnet alles der erste */
+void en_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void));
 void en_cpu(int pct);                          /* die CPU-Last jetzt, Prozent (aus der Oberfläche, je Frame) */
 extern volatile uint8_t en_style_req;          /* die Reise wünscht diesen Stil (0xFF keiner); die Oberfläche setzt ihn */

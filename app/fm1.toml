@@ -10,6 +10,8 @@ headphones = true              # die Buchse: Lautsprecher-Modus, wenn nichts ste
 words = "words.tsv"
 include = ["dsp"]
 o2 = ["dsp/frost.c"]           # die Engine bei -O2
+cpu2 = true                    # der zweite Kern: die Gitarren (einen Block versetzt)
+cpu2_fallback = true           # fällt er aus, rechnet der erste weiter (kein Neustart)
 # die Seite (lokale Installationsseite)
 tagline = "Black-Metal-Generator fuer das FM-1"
 repo = "https://github.com/DoctorHobel/frost-1"

@@ -160,7 +160,8 @@ finding("Transport", db(win(x, 0.5, 1.9)) < -80, "MASTER auf 0 = still", f"{db(w
 # ------------------------------------------------------------------ 2 Stile
 style_feat = {}
 for st in range(8):
-    lines = START + (["turn PRESET 1 120"] * st) + ["wait 2000", "tap PLAY", "tap FX", "spin K2 -40", "tap FX", "wait 2500", "wav a.wav", "wait 30000"]
+    lines = START + (["turn PRESET 1 120"] * st) + ["wait 2000", "tap PLAY", "tap FX", "spin K2 -40", "tap FX", "wait 2500", "wav a.wav", "wait 30000",
+                                                   "wavstop", "press EDIT", "wait 1150", "release EDIT", "wait 2500", "wav b.wav", "wait 30000"]   # b: ein zweiter Song des Stils
     d, log = run(f"style{st}", lines, prelude=False)
     x = load(f"{d}/a.wav")
     pk = float(np.abs(x).max())
@@ -193,9 +194,9 @@ def rhythm(x):             # Modulationsspektrum der Anstiege (0,5 bis 30 Hz): T
     e = np.maximum(np.diff(e), 0); e -= e.mean()
     M = np.abs(np.fft.rfft(e * np.hanning(len(e)))); fm = np.fft.rfftfreq(len(e), hop / SR)
     v = np.array([M[(fm >= 0.5 * 1.25 ** k) & (fm < 0.5 * 1.25 ** (k + 1))].mean() for k in range(17)]); return v / v.sum()
-for st in range(8):
-    x = load(f"{OUT}/style{st}/a.wav")
-    style_feat[st]["chroma"] = np.roll(chroma(x), -ROOT[st]); style_feat[st]["rhythm"] = rhythm(x)
+for st in range(8):        # Harmonik und Rhythmus über zwei Songs des Stils (ein einzelner Song ist Zufall)
+    xa, xb = load(f"{OUT}/style{st}/a.wav"), load(f"{OUT}/style{st}/b.wav")
+    style_feat[st]["chroma"] = np.roll(0.5 * (chroma(xa) + chroma(xb)), -ROOT[st]); style_feat[st]["rhythm"] = 0.5 * (rhythm(xa) + rhythm(xb))
 hd = np.array([[0.5 * np.abs(style_feat[a]["chroma"] - style_feat[b]["chroma"]).sum() for b in range(8)] for a in range(8)])
 rd = np.array([[0.5 * np.abs(style_feat[a]["rhythm"] - style_feat[b]["rhythm"]).sum() for b in range(8)] for a in range(8)])
 hclose = [(a, b, hd[a, b]) for a in range(8) for b in range(a + 1, 8) if hd[a, b] < 0.1]

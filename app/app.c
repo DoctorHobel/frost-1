@@ -6,9 +6,13 @@
 #include "project.c"
 #include "ui.c"
 
+/* der zweite Kern rechnet die Gitarren (fm1-base, docs/SECOND-CORE.md); fällt er aus, rechnet sie der erste */
+static int cpu2_take(void (*fn)(uint32_t), uint32_t arg) { return plat_cpu2_on() && plat_cpu2_run(fn, arg); }
+
 void app_init(void)
 {
     en_init();
+    if (plat_cpu2_set(1) == 0) en_cpu2(cpu2_take, plat_cpu2_wait);
     project_load();
     project_apply();
     en_new_song(666u);

@@ -7,8 +7,10 @@
 
 #if defined EN_HOST || defined PLAT_HOST
 #define EN_POOL
+#define EN_C1
 #else
 #define EN_POOL __attribute__((section(".pool")))
+#define EN_C1 __attribute__((section(".c1_text")))   /* im RAM: der Job des zweiten Kerns, ohne Cache-Fehlgriffe */
 #endif
 #define BARRIER() __asm__ volatile("" ::: "memory")
 #define SR EN_SR
@@ -233,6 +235,8 @@ static uint32_t srng = 1u;           /* für die Komposition (aus dem Seed: ein 
 static inline uint32_t xr(uint32_t *s) { uint32_t x = *s; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return *s = x; }
 static inline float frand(void) { return (float)(xr(&rng) >> 8) * (1.0f / 16777216.0f); }
 static inline float fnoise(void) { return frand() * 2.0f - 1.0f; }
+static uint32_t rng_h = 0x6C8E9CF5u;   /* das Rauschen von KVLT (eigener Zufall: der Rest der Kette läuft einen Block später) */
+static inline float hnoise(void) { return (float)(xr(&rng_h) >> 8) * (2.0f / 16777216.0f) - 1.0f; }
 static inline float crand(void) { return (float)(xr(&srng) >> 8) * (1.0f / 16777216.0f); }
 static inline int cpick(int n) { return n > 0 ? (int)(xr(&srng) % (uint32_t)n) : 0; }
 static inline float ftanh(float x)
@@ -291,14 +295,19 @@ static void ks_note(ks_t *s, float midi, float cents)
 }
 #define NTAB 4096
 static float noise_tab[NTAB] EN_POOL;     /* Rauschen für die Anschläge (einmal gewürfelt, Start zufällig) */
-static void ks_pick(ks_t *s, float amp, float keep, float pickbright, float bend)
+static int noise_ready;
+static void noise_init(void)              /* (die Steuerung würfelt; der Job liest nur) */
+{
+    int i;
+    if (noise_ready) return;
+    for (i = 0; i < NTAB; i++) noise_tab[i] = fnoise();
+    noise_ready = 1;
+}
+static void ks_pick(ks_t *s, float amp, float keep, float pickbright, float bend, unsigned nt, unsigned nc)
 {
     int L = (int)s->base, p = L / 7 + 1, i, j = 0;
     float lp = 0.0f, prev[64];
     int np = p < 64 ? p : 64;
-    static int ready;
-    if (!ready) { for (i = 0; i < NTAB; i++) noise_tab[i] = fnoise(); ready = 1; }
-    unsigned nt = xr(&rng) & (NTAB - 1), nc = xr(&rng) & (NTAB - 1);
     /* der Burst wird direkt in die nächste Periode gelegt; das Plektrum-Kammfilter über einen kleinen Rückblick */
     for (i = 0; i < np; i++) prev[i] = 0.0f;
     float g = amp * 0.62f;
@@ -1380,33 +1389,105 @@ static void key_voicing(int8_t out[3])
     }
 }
 
+/* Die Gitarren rechnet ein Job (auf dem zweiten Kern, wenn er läuft), einen Block später als der Rest. Die Steuerung
+ * (Uhr, Riffs, Anschläge) ändert deshalb keine Saite selbst: sie legt Ereignisse mit dem Sample im Block ab, der Job
+ * führt sie genau dort aus. g->cur gehört der Steuerung, alles Klingende dem Job. */
+#define BLK 256
+#define NGEV 24
+typedef struct {
+    uint16_t at;                         /* Sample im Block */
+    uint8_t kind;                        /* 0 Anschlag (weckt, art), 1 dämpfen */
+    int8_t op[3];                        /* je Saite: 0 nichts, 1 nur loss, 2 anschlagen */
+    float art, loss[3], bright[3], note[3], cents[3], amp[3], keep[3], pb[3], bend[3];
+    uint16_t nt[3], nc[3];               /* wo im Rauschen der Anschlag beginnt */
+} gev_t;
+static gev_t gev[2][3][NGEV] EN_POOL;
+static int ngev[2][3];
+static float gfb[2][2][BLK] EN_POOL;     /* Feedback und Pick-Slide in Gitarre L und R, je Sample */
+static uint8_t gmute[2];                 /* Palm Mute im Block */
+static float gbuf[3][BLK] EN_POOL;       /* was der Job gerechnet hat */
+static int cb;                           /* der Block, den die Steuerung gerade füllt (0/1) */
+static int cur_i;                        /* das Sample im Block, an dem die Steuerung gerade ist */
+static gev_t *gev_new(int which, int kind)
+{
+    gev_t *e;
+    if (ngev[cb][which] >= NGEV) return 0;
+    e = &gev[cb][which][ngev[cb][which]++];
+    e->at = (uint16_t)(cur_i < 0 ? 0 : cur_i >= BLK ? BLK - 1 : cur_i);
+    e->kind = (uint8_t)kind;
+    e->op[0] = e->op[1] = e->op[2] = 0;
+    return e;
+}
 static void pick_gtr(int which, int8_t notes[3], int ring, int pick_n)
 {
     gtr_t *g = &gtr[which];
-    g->sleep = 0;
     int k;
     float mute = (fx_on & 1u << FX_MUTE) ? 1.0f : 0.0f;
-    g->art = ring ? 0.3f : 0.38f + 0.1f * frand();
+    gev_t *e = gev_new(which, 0);
+    if (!e) return;
+    e->art = ring ? 0.3f : 0.38f + 0.1f * frand();
     for (k = 0; k < g->nstr; k++) {
-        ks_t *s = &g->str[k];
         if (notes[k] == -2) continue;                    /* Arpeggio: die Saite klingt weiter */
-        if (notes[k] < 0) { s->loss = 0.97f; g->cur[k] = -1; continue; }
+        if (notes[k] < 0) { e->op[k] = 1; e->loss[k] = 0.97f; g->cur[k] = -1; continue; }
         int changed = notes[k] != g->cur[k];
         g->cur[k] = notes[k];
-        if (mute > 0.5f && !ring && which < 2 && k == 2) { s->loss = 0.9f; g->cur[k] = -1; continue; }   /* Palm Mute: nur Grundton und Quinte */
-        s->loss = ring ? 0.9993f : (mute > 0.5f ? 0.9f : 0.996f);
-        s->bright = ring ? 0.6f : mute > 0.5f ? 0.3f : 0.5f;
+        if (mute > 0.5f && !ring && which < 2 && k == 2) { e->op[k] = 1; e->loss[k] = 0.9f; g->cur[k] = -1; continue; }   /* Palm Mute: nur Grundton und Quinte */
+        e->op[k] = 2;
+        e->loss[k] = ring ? 0.9993f : (mute > 0.5f ? 0.9f : 0.996f);
+        e->bright[k] = ring ? 0.6f : mute > 0.5f ? 0.3f : 0.5f;
         float dbl = (float)par[P_DOUBLE] * 0.01f;
-        ks_note(s, (float)notes[k], g->cents * dbl + fnoise() * 1.5f);
-        float amp = (ring ? 1.0f : 0.75f) * (0.8f + 0.2f * frand()) * ((pick_n & 1) ? 0.9f : 1.0f);
-        ks_pick(s, amp, changed ? 0.15f : (ring ? 0.2f : 0.4f), 0.4f + 0.3f * frand(), (ring ? 0.009f : 0.005f) * (0.7f + 0.6f * frand()));
+        e->note[k] = (float)notes[k];
+        e->cents[k] = g->cents * dbl + fnoise() * 1.5f;
+        e->amp[k] = (ring ? 1.0f : 0.75f) * (0.8f + 0.2f * frand()) * ((pick_n & 1) ? 0.9f : 1.0f);
+        e->keep[k] = changed ? 0.15f : (ring ? 0.2f : 0.4f);
+        e->bend[k] = (ring ? 0.009f : 0.005f) * (0.7f + 0.6f * frand());   /* (diese Reihenfolge: wie bisher, gleiche Songs) */
+        e->pb[k] = 0.4f + 0.3f * frand();
+        noise_init();
+        e->nt[k] = (uint16_t)(xr(&rng) & (NTAB - 1)); e->nc[k] = (uint16_t)(xr(&rng) & (NTAB - 1));
     }
 }
 static void mute_gtr(int which, float loss)
 {
     int k;
-    for (k = 0; k < gtr[which].nstr; k++) { gtr[which].str[k].loss = loss; gtr[which].cur[k] = -1; }
+    gev_t *e = gev_new(which, 1);
+    for (k = 0; k < gtr[which].nstr; k++) { gtr[which].cur[k] = -1; if (e) { e->op[k] = 1; e->loss[k] = loss; } }
 }
+static void gev_apply(gtr_t *g, const gev_t *e)  /* (im Job) */
+{
+    int k;
+    if (e->kind == 0) { g->sleep = 0; g->art = e->art; }
+    for (k = 0; k < g->nstr; k++) {
+        ks_t *s = &g->str[k];
+        if (e->op[k] == 1) s->loss = e->loss[k];
+        else if (e->op[k] == 2) {
+            s->loss = e->loss[k]; s->bright = e->bright[k];
+            ks_note(s, e->note[k], e->cents[k]);
+            ks_pick(s, e->amp[k], e->keep[k], e->pb[k], e->bend[k], e->nt[k], e->nc[k]);
+        }
+    }
+}
+static int gjob_n;                       /* die Länge des Blocks, den der Job rechnet */
+EN_C1 static void gtr_job(uint32_t b)    /* die drei Gitarren eines Blocks: Ereignisse, Saiten, Verstärker, Box */
+{
+    int k, i, n = gjob_n;
+    for (k = 0; k < 3; k++) {
+        gtr_t *g = &gtr[k];
+        const gev_t *e = gev[b][k];
+        int ne = ngev[b][k], j = 0;
+        float *o = gbuf[k], mute = (k < 2 && gmute[b]) ? 1.0f : 0.0f;
+        for (i = 0; i < n; i++) {
+            while (j < ne && e[j].at <= i) gev_apply(g, &e[j++]);
+            if (k < 2) { g->fb_in = gfb[b][k][i]; if (g->fb_in != 0.0f) g->sleep = 0; }
+            o[i] = g->sleep ? 0.0f : gtr_tick(g, mute);
+        }
+        while (j < ne) gev_apply(g, &e[j++]);
+        if (!g->sleep && g->peak < 1e-5f && g->fb_in == 0.0f) gtr_sleep(g);   /* still: schlafen */
+        g->peak = 0.0f;
+    }
+}
+static int (*cpu2_run)(void (*)(uint32_t), uint32_t);
+static int (*cpu2_wait)(void);
+void en_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void)) { cpu2_run = run; cpu2_wait = wait; }
 
 /* der Bass und die Fläche folgen dem Grundton */
 static int root_now(int step)
@@ -1960,9 +2041,21 @@ static void silence_all(void)
     flush_states();
 }
 
+static float pL[2][BLK] EN_POOL, pR[2][BLK] EN_POOL, pS[2][BLK] EN_POOL, pG[2][BLK] EN_POOL;   /* der Rest der Band, je Block */
+static int pend_ok;                      /* der vorige Block wartet auf seine Gitarren */
+static uint32_t pend_n;
+static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12);
 void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
 {
+    while (n > BLK) { render_blk(out, BLK, gain_q12); out += 2 * BLK; n -= BLK; }
+    render_blk(out, n, gain_q12);
+}
+static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
+{
     uint32_t i;
+    cb ^= 1;                                              /* die Steuerung füllt jetzt diesen Block */
+    ngev[cb][0] = ngev[cb][1] = ngev[cb][2] = 0;
+    cur_i = 0;
     {   /* die Werte der Oberfläche: ein Satz für den ganzen Block */
         int p;
         for (p = 0; p < P_NPARAMS; p++) par[p] = par_ui[p];
@@ -1977,6 +2070,7 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
         en_st.rec = 0; en_st.rec_armed = (uint8_t)(rec_state == 1); en_st.bann = (uint8_t)bann; en_st.bpm = tempo_now();
         en_st.part_next = (uint8_t)(part_req >= 0 ? part_req : 0xFF);
         en_st.kick_glow = en_st.snare_glow = en_st.crash_glow = en_st.gtr_glow = 0.0f;
+        pend_ok = 0;
         return;
     }
     idle = 0;
@@ -1992,16 +2086,19 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
     float rev_norm = (1.0f - rev_fb) * 6.0f * 0.28f;
     if (fx_on & 1u << FX_FREEZE) { rev_fb = 0.988f; rev_norm *= 2.5f; }
     rev_damp = 0.25f + 0.2f * (float)par[P_KVLT] * 0.01f;
-    for (k = 0; k < EN_NFX; k++) if (fx_on & 1u << k) fx_t[k] += dt;
-    if (vox.kind && !(fx_on & 1u << vox.kind)) { vox.kind = 0; vox.tgt = 0.0f; }   /* nie ohne ihren Effekt */
-    if (!(fx_on & 1u << FX_CHOIR)) choir.tgt = playing ? choir_auto : 0.0f;   /* ohne Effekt nur der Chor des Stils */
-    fx_auto(dt);
     /* Dive: in einer Sekunde eine Oktave tiefer; zurück in 0,15 s */
     {
         float tgt = (fx_on & 1u << FX_DIVE) ? 2.6f : 1.0f;
         dive_mul += (tgt - dive_mul) * ((fx_on & 1u << FX_DIVE) ? dt * 3.0f : dt * 12.0f);
         if (dive_mul < 1.0f) dive_mul = 1.0f;
     }
+    /* der Job: die Gitarren des vorigen Blocks, während hier der Rest dieses Blocks entsteht */
+    int job = pend_ok && pend_n == n, on2 = 0;
+    if (job) { gjob_n = (int)n; on2 = cpu2_run && cpu2_run(gtr_job, (uint32_t)(cb ^ 1)); }
+    for (k = 0; k < EN_NFX; k++) if (fx_on & 1u << k) fx_t[k] += dt;
+    if (vox.kind && !(fx_on & 1u << vox.kind)) { vox.kind = 0; vox.tgt = 0.0f; }   /* nie ohne ihren Effekt */
+    if (!(fx_on & 1u << FX_CHOIR)) choir.tgt = playing ? choir_auto : 0.0f;   /* ohne Effekt nur der Chor des Stils */
+    fx_auto(dt);
     /* Pegel */
     float glvl = (float)par[P_GLVL] * 0.01f * 0.42f, llvl = (float)par[P_LLVL] * 0.01f * 0.30f;
     float blvl = (float)par[P_BLVL] * 0.01f * 0.6f, dlvl = (float)par[P_DLVL] * 0.01f * 2.3f;
@@ -2046,7 +2143,9 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
         float lim = (float)par[P_SLEEP] * 30.0f * 60.0f;
         if ((float)sample_n / SR > lim) { sleep_fade *= fm_exp2f(-dt * 0.1f); if (sleep_fade < 0.001f) { playing = 0; en_st.asleep = 1; } }
     }
+    float *bL = pL[cb], *bR = pR[cb], *bS = pS[cb], *bG = pG[cb];
     for (i = 0; i < n; i++) {
+        cur_i = (int)i;
         /* Uhr */
         if (playing) clock_tick(sps);
         if ((i & 7) == 0) guitars_pick();
@@ -2069,11 +2168,7 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
             slide_env *= 0.99998f;
             if (!(fx_on & 1u << FX_SLIDE)) slide_env *= 0.9995f;
         }
-        gtr[0].fb_in = fbs + sl; gtr[1].fb_in = fbs * 0.6f + sl;
-        if (gtr[0].fb_in != 0.0f) { gtr[0].sleep = 0; gtr[1].sleep = 0; }   /* Feedback, Pick-Slide wecken */
-        float mute = (fx_on & 1u << FX_MUTE) ? 1.0f : 0.0f;
-        float gL = gtr[0].sleep ? 0.0f : gtr_tick(&gtr[0], mute), gR = gtr[1].sleep ? 0.0f : gtr_tick(&gtr[1], mute);
-        float gD = gtr[2].sleep ? 0.0f : gtr_tick(&gtr[2], 0.0f);
+        gfb[cb][0][i] = fbs + sl; gfb[cb][1][i] = fbs * 0.6f + sl;
         /* Gate und Pumpen (Electronic BM) */
         float gg = 1.0f;
         if (fx_on & 1u << FX_GATE) {
@@ -2089,7 +2184,7 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
             gg *= 1.0f - 0.92f * pump_env;
         }
         if (fx_on & 1u << FX_STORM) gg *= 0.55f;
-        gL *= gg; gR *= gg;
+        bG[i] = gg;
         float kk = kick_tick(), sn = snare_tick(), rd = metal_tick(&ride) * 0.16f, ht = metal_tick(&hat) * 0.12f;
         float cr = metal_tick(&crash) * ((fx_on & 1u << FX_CYMWALL) ? 1.1f : 0.22f), tm = tom_tick() * 0.5f;
         float bs = bass_tick() * blvl * (fx_on & 1u << FX_PUMP ? 1.0f - 0.8f * pump_env : 1.0f);
@@ -2097,10 +2192,26 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
         float bl = bell_tick() * 0.7f * (bell_lead ? llvl * 3.0f : fxl), vx = vox_tick() * 1.0f * voxl;
         float ch = choir_tick() * ((fx_on & 1u << FX_CHOIR) ? 2.4f * fxl : 1.1f);
         float dr = (kk * 0.55f + sn * 0.42f + rd + ht + tm) * drums_g;
-        float L = gL * glvl + gD * llvl * 0.8f + dr + cr * 0.6f * drums_g + bs + pa * 0.8f + wi * 0.7f + bl * 0.6f + vx * 0.9f + ch * 0.8f;
-        float R = gR * glvl + gD * llvl * 1.0f + dr + cr * 0.4f * drums_g + bs + pa * 0.6f + wi * 0.9f + bl * 0.4f + vx * 1.0f + ch * 1.0f;
-        float send = (gL + gR) * glvl * 0.5f * (revs + ((fx_on & 1u << FX_FREEZE) ? 0.6f : 0.0f)) + gD * llvl * 0.9f * (0.3f + revs) + (sn * 0.42f + cr + tm) * 0.5f * drums_g * revs
-                   + pa * 0.5f + wi * 0.2f + (bl + vx + ch) * (0.2f + fxrev);
+        bL[i] = dr + cr * 0.6f * drums_g + bs + pa * 0.8f + wi * 0.7f + bl * 0.6f + vx * 0.9f + ch * 0.8f;
+        bR[i] = dr + cr * 0.4f * drums_g + bs + pa * 0.6f + wi * 0.9f + bl * 0.4f + vx * 1.0f + ch * 1.0f;
+        bS[i] = (sn * 0.42f + cr + tm) * 0.5f * drums_g * revs + pa * 0.5f + wi * 0.2f + (bl + vx + ch) * (0.2f + fxrev);
+    }
+    gmute[cb] = (uint8_t)((fx_on & 1u << FX_MUTE) != 0);
+    cur_i = 0;
+    /* die Gitarren des vorigen Blocks: fertig? (sonst hier rechnen) */
+    if (job && (!on2 || cpu2_wait() != 0)) gtr_job((uint32_t)(cb ^ 1));   /* (kein zweiter Kern, oder er hat den Job fallen lassen) */
+    pend_ok = 1; pend_n = n;
+    if (!job) { for (i = 0; i < 2u * n; i++) out[i] = 0; en_st.gtr_glow = gtr[0].env; return; }
+    /* der zweite Durchgang: der vorige Block mit seinen Gitarren, Hall, KVLT, Effekte, Limiter */
+    {
+    const int pb = cb ^ 1;
+    const float *qL = pL[pb], *qR = pR[pb], *qS = pS[pb], *qG = pG[pb];
+    float frz = revs + ((fx_on & 1u << FX_FREEZE) ? 0.6f : 0.0f);
+    for (i = 0; i < n; i++) {
+        float gg = qG[i], gL = gbuf[0][i] * gg, gR = gbuf[1][i] * gg, gD = gbuf[2][i];
+        float L = qL[i] + gL * glvl + gD * llvl * 0.8f;
+        float R = qR[i] + gR * glvl + gD * llvl * 1.0f;
+        float send = qS[i] + (gL + gR) * glvl * 0.5f * frz + gD * llvl * 0.9f * (0.3f + revs);
         float rl, rr;
         float rin = send * rev_norm;
         if (rev_sleep && fm_fabsf(rin) > 1e-6f) rev_sleep = 0;
@@ -2115,7 +2226,7 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
         float M = 0.5f * (L + R), S = 0.5f * (L - R) * width;
         L = M + S; R = M - S;
         if (kv > 0.5f) { L = ftanh(bq(&kv_lp[0], L) * sat_dr) * sat_inv; R = ftanh(bq(&kv_lp[1], R) * sat_dr) * sat_inv; }
-        if (kv > 0.0f) { L += fnoise() * 0.004f * kv; R += fnoise() * 0.004f * kv; }
+        if (kv > 0.0f) { L += hnoise() * 0.004f * kv; R += hnoise() * 0.004f * kv; }
         if (fx_on & 1u << FX_CELLAR) {                    /* Keller: altes Demo, Radio */
             L = ftanh(bq(&cel_lp[0], bq(&cel_hp[0], L)) * 2.5f) * 0.6f;
             R = ftanh(bq(&cel_lp[1], bq(&cel_hp[1], R)) * 2.5f) * 0.6f;
@@ -2172,13 +2283,9 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
         out[2 * i + 1] = (int32_t)(R * gain);
         lvl_acc += (pk - lvl_acc) * 0.001f;
     }
-    en_st.out_level = lvl_acc;
-    /* stille Stimmen schlafen legen; der Hall schläft, wenn nichts hinein- und nichts herausgeht */
-    for (k = 0; k < 3; k++) {
-        gtr_t *g = &gtr[k];
-        if (!g->sleep && g->peak < 1e-5f && g->fb_in == 0.0f) gtr_sleep(g);
-        g->peak = 0.0f;
     }
+    en_st.out_level = lvl_acc;
+    /* der Hall schläft, wenn nichts hinein- und nichts herausgeht (die Gitarren legen sich im Job schlafen) */
     if (!rev_sleep && rev_peak < 1e-6f) { rev_sleep = 1; rev_init(); }
     rev_peak = 0.0f;
     flush_states();
