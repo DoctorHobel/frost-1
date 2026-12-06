@@ -31,6 +31,12 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "splash")) *got = ui.splash;
     else if (!strcmp(what, "scale")) *got = proj.par[P_SCALE];
     else if (!strcmp(what, "prog")) *got = proj.par[P_PROG];
+    else if (!strcmp(what, "faces_2to3")) {              /* Mood-Screen: 2 bis 3 Blitze je 10 s (seit er steht) */
+        uint32_t t = plat_ms() - ui.pic_t0;
+        float r = t ? (float)ui.face_n * 10000.0f / (float)t : 0.0f;
+        printf("  Mood-Blitze: %u in %u ms (%.1f je 10 s)\n", (unsigned)ui.face_n, (unsigned)t, r);
+        *got = r >= 1.8f && r <= 3.2f;
+    }
     else if (!strcmp(what, "cmask")) *got = proj.par[P_CMASK];
     else if (!strcmp(what, "keysmode")) *got = proj.par[P_KEYS];
     else if (!strcmp(what, "migrate_v1")) {              /* ein Speicherstand von 0.1-beta: lädt er? (stellt danach zurück) */

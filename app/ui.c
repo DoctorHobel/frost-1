@@ -120,6 +120,7 @@ static struct {
     int splash;                              /* der Splash läuft */
     uint32_t splash_t0, splash_fade_t, splash_fade_len;
     uint32_t face_t, face_next;              /* Mood-Screen: der letzte Blitz, der nächste */
+    uint32_t pic_t0, face_n;                 /* (Test) seit wann der Mood-Screen steht, wie viele Blitze seitdem */
     int pend_style, pend_prog, pend_new;     /* vorgemerkt (-1 / 0: nichts) */
     uint32_t pend_t;                         /* zuletzt gewählt (nach 1,5 s Ruhe wird scharf geschaltet) */
     int pend_armed;
@@ -443,13 +444,14 @@ static void pic_draw(void)                       /* der Mood-Screen */
 {
     uint32_t now = plat_ms();
     static int face = 1;
-    if (!ui.face_next) ui.face_next = now + 4000u + (uint32_t)lr(6000);
-    if (now >= ui.face_next || (en_st.crash_glow > 0.85f && now - ui.face_t > 9000u && lr(100) < 25)) {
+    /* 2 bis 3 Blitze in 10 s: alle 3,3 bis 5 s (ein Blitz dauert 1,5 s); ein Crash darf ihn vorziehen */
+    if (!ui.face_next) { ui.face_next = now + 800u + (uint32_t)lr(1200); ui.pic_t0 = now; ui.face_n = 0; }
+    if (now >= ui.face_next || (en_st.crash_glow > 0.85f && now - ui.face_t > 3300u && lr(100) < 40)) {
         int f = 1 + lr(FACE_N - 1);                          /* ein Blitz: irgendeine Figur (nicht die vom letzten Mal) */
         if (f == face) f = f % (FACE_N - 1) + 1;
         face = f;
-        ui.face_t = now;
-        ui.face_next = now + 14000u + (uint32_t)lr(22000);
+        ui.face_t = now; ui.face_n++;
+        ui.face_next = now + 3300u + (uint32_t)lr(1700);
     }
     sc_gain = 256;
     scene_draw(face, ui.face_t ? flash_a(now - ui.face_t) : 0, 0);

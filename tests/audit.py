@@ -122,6 +122,9 @@ finding("Start", "FAIL" not in log, "Splash: eine Taste blendet ihn sofort aus (
 d, log = run("idle_mood", ["tap ENV", "wait 9000", "expect view 3", "spin K1 400", "spin K1 -800", "wait 300", "expect view 3",
                            "wait 9500", "expect view 3", "wait 1200", "expect view 2", "shot mood.png"])
 finding("Bedienung", "FAIL" not in log, "Mood-Screen nach 10 s ohne Beruehrung, nicht waehrend man dreht", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
+d, log = run("mood_faces", ["tap HOME", "tap HOME", "wait 300", "expect view 2", "wait 30000", "expect faces_2to3 1"])
+finding("Bedienung", "FAIL" not in log, "Mood-Screen: 2 bis 3 Figuren-Blitze je 10 s",
+        log[log.find("Mood-Blitze:"):].split("\n")[0] if "Mood-Blitze:" in log else log[-160:])
 # der vorgemerkte Wechsel: erst nach 1,5 s Ruhe scharf, dann auf der Eins; weiteres Drehen setzt die Wahl zurück
 d, log = run("switch", ["wait 3000", "turn PRESET 1 150", "wait 1000", "expect pending 1", "turn PRESET 1 150", "wait 1000",
                         "expect pending 1", "expect style 0", "wait 3500",
