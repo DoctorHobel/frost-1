@@ -32,6 +32,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "scale")) *got = proj.par[P_SCALE];
     else if (!strcmp(what, "prog")) *got = proj.par[P_PROG];
     else if (!strcmp(what, "gain")) *got = proj.par[P_GAIN];
+    else if (!strcmp(what, "root")) *got = proj.par[P_ROOT];
     else if (!strcmp(what, "dlvl")) *got = proj.par[P_DLVL];
     else if (!strcmp(what, "faces_2to3")) {              /* Mood-Screen: 2 bis 3 Blitze je 10 s (seit er steht) */
         uint32_t t = plat_ms() - ui.pic_t0;

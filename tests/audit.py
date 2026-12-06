@@ -365,6 +365,9 @@ d, log = run("page_reset", ["tap SEQ", "spin K1 -30", "wait 200", "expect dlvl 4
                             "press ENV", "wait 1700", "release ENV", "wait 200", "expect gain 70", "expect dlvl 40", "shot page_reset.png",
                             "press SEQ", "wait 600", "release SEQ", "wait 200", "expect dlvl 40",
                             "press SEQ", "wait 1700", "release SEQ", "wait 200", "expect dlvl 70", "expect dirty 1"])
+d2, log2 = run("tone_page", ["tap LFO", "expect view 7", "tap LFO", "expect view 8", "spin K1 3", "wait 200", "expect root 7",
+                             "press LFO", "wait 1700", "release LFO", "wait 200", "expect root 4", "expect view 8"])
+log += log2
 finding("Bedienung", "FAIL" not in log, "Seitentaste halten: nur diese Seite zurueck (kurz: nur blaettern)",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
 d, log = run("war_off", START + ["turn PRESET 1 120"] * 6 + ["wait 300", "expect style 7", "turn PRESET 1 120", "wait 300", "expect style 0",
@@ -393,7 +396,7 @@ finding("Lautsprecher", lowfrac(sp) < lowfrac(hp) - 6 and np.abs(sp).max() < 0.6
 
 # ------------------------------------------------------------------ 8 Bildschirme
 shots = ["wait 3000", "shot song.png", "tap HOME", "shot album.png", "tap HOME", "wait 300", "shot pic.png", "tap HOME", "wait 300",
-         "tap ENV", "shot gtr.png", "tap ENV", "shot gtr2.png", "tap ARP", "shot play.png", "tap ARP", "shot rec.png", "tap LFO", "shot bass.png",
+         "tap ENV", "shot gtr.png", "tap ENV", "shot gtr2.png", "tap ARP", "shot play.png", "tap ARP", "shot rec.png", "tap LFO", "shot bass.png", "tap LFO", "shot tone.png",
          "tap ARP", "turn K1 2", "shot arr.png", "turn K1 -2", "tap SEQ", "shot drum.png", "tap SEQ", "shot drum2.png", "tap SEL", "shot room.png", "tap GLO", "shot setup.png", "tap GLO",
          "shot setup2.png", "tap GLO", "shot guide.png", "tap FX", "shot fx.png", "tap FX", "press HOME", "turn SELECT 3", "release HOME",
          "shot tempo.png", "turn ALGO 1", "shot prog.png", "wait 2000"]

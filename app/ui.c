@@ -8,7 +8,7 @@
  * (HOME halten + SELECT: Tempo) | PLAY spielt/ruht | REC Riff aufnehmen | EDIT tippen: Bann, halten: neuer Song
  * SAVE tippen: speichern, halten: Stil zurück | OCT-/OCT+ Oktave der Tasten und der Lead */
 
-enum { V_SONG, V_ALBUM, V_PIC, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_DRUM, V_DRUM2, V_ROOM, V_SETUP, V_SETUP2,
+enum { V_SONG, V_ALBUM, V_PIC, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_ROOM, V_SETUP, V_SETUP2,
        V_GUIDE, V_FX, V_N };
 #define UP_PIC (-1)                      /* Einstellungen der Oberfläche (nicht der Engine) */
 #define UP_LEDS (-2)
@@ -23,18 +23,19 @@ static const int8_t PAGE_PAR[V_N][4] = {
     {P_KEYS, P_VOICING, P_KRATE, P_OWN},         /* Spielen */
     {P_RECLEN, P_OWN, UP_NONE, UP_NONE},         /* Rekorder */
     {P_BLVL, P_BDEC, P_BCUT, P_BENV},            /* Bass */
+    {P_ROOT, P_TUNING, P_MINOR, P_SCALE},        /* Tonart (LFO, zweite Seite; je Stil gemerkt) */
     {P_DLVL, P_KTUNE, P_KDEC, P_KCLICK},         /* Drums */
     {P_SNARE, P_CYM, P_FILLS, P_HUMAN},          /* Drums 2 */
     {P_REV, P_SIZE, P_ATMO, P_WIND},             /* Raum */
-    {P_ROOT, P_MINOR, P_TUNING, P_SPEAKER},      /* Setup */
-    {P_SLEEP, UP_PIC, UP_LEDS, P_SWITCH},        /* Setup 2 */
+    {P_SPEAKER, P_SWITCH, UP_PIC, UP_LEDS},      /* Setup (nur das Gerät) */
+    {P_SLEEP, UP_NONE, UP_NONE, UP_NONE},        /* Setup 2 */
     {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* Anleitung */
     {P_FXLVL, P_FXAUTO, P_VOX, P_FXREV},         /* Effekte */
 };
 static const char *const PAGE_NAME[V_N] = {"SONG", "ALBUM", "MOOD", "GITARREN", "GITARREN 2", "SPIELEN", "RIFF-REKORDER",
-    "BASS", "DRUMS", "DRUMS 2", "RAUM UND ATMO", "SETUP", "SETUP 2", "ANLEITUNG", "EFFEKTE"};
+    "BASS", "TONART", "DRUMS", "DRUMS 2", "RAUM UND ATMO", "SETUP", "SETUP 2", "ANLEITUNG", "EFFEKTE"};
 /* SELECT blättert durch diese */
-static const uint8_t PAGE_ORDER[] = {V_SONG, V_ALBUM, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_DRUM, V_DRUM2, V_ROOM,
+static const uint8_t PAGE_ORDER[] = {V_SONG, V_ALBUM, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_ROOM,
                                      V_SETUP, V_SETUP2, V_FX};
 
 static const char *help_of(int p)
@@ -100,7 +101,7 @@ static struct {
     uint32_t msg_until;
     uint32_t keys, btn;
     uint32_t edit_t, save_t, fx_t;           /* wann gedrückt (0: nicht oder schon gehandelt) */
-    uint32_t page_t; int page_btn;           /* eine Seitentaste: wann gedrückt, welche (halten: die Seite zurück) */
+    uint32_t page_t; int page_btn, page_from; /* eine Seitentaste: wann gedrückt, welche, die Seite davor (halten: zurück) */
     int fx_used;
     uint32_t key_t[NKEYS];                   /* FX: wann die Taste kam */
     uint32_t fx_latched;                     /* FX: eingerastet */
@@ -797,6 +798,23 @@ static void draw_page(void)
         }
         break;
     }
+    case V_TONE: {                                     /* die Töne der Skala ab dem Grundton, darunter die Akkorde des Riffs */
+        uint16_t m = en_scale_mask(proj.par[P_SCALE]);
+        int pc, k, n = en_st.chord_n < 4 ? en_st.chord_n : 4, x;
+        for (pc = 0; pc < 12; pc++) {
+            int on = m >> pc & 1u, xx = 6 + pc * 19;
+            const char *nn = NOTE_NAME[(ui_root() + pc) % 12];
+            cv_rect(xx, 28, 17, 22, pc == 0 ? C_HI : on ? C_LINE : C_BLACK);
+            cv_text(xx + (17 - text_w(&FONT_XS, nn)) / 2, 31, &FONT_XS, nn, pc == 0 ? C_BLACK : on ? C_WHITE : C_DIM);
+        }
+        x = 6;
+        for (k = 0; k < n; k++) {
+            chord_name(en_st.chord_root[k], t);
+            x = cv_text(x, 58, &FONT_S, t, k == en_st.chord_i ? C_WHITE : C_DIM) + 10;
+        }
+        cv_text(6, 82, &FONT_XS, proj.par[P_MINOR] ? "Moll-Zwang: jeder Akkord Moll" : "Akkorde aus der Skala", C_GRAY);
+        break;
+    }
     case V_GTR: case V_GTR2: case V_PLAY: {
         int k, n = en_st.chord_n < 4 ? en_st.chord_n : 4, bw = 56;
         int x0 = (240 - n * bw) / 2;
@@ -939,7 +957,7 @@ static void draw_guide(void)
         {"PLAY", "spielt / ruht"}, {"REC", "Riff aufnehmen"}, {"EDIT", "tippen: Bann, halten: Song"},
         {"SAVE", "speichern, halten: Stil zurueck"}, {"HOME", "Song, Album, Mood"}, {"FX", "Effekte (halten + Taste)"},
         {"PRESETS", "Stil"}, {"ALGORITHM", "Akkordfolge (Auto, 1..)"}, {"SELECT", "Seite (HOME + : Tempo)"},
-        {"OCT -/+", "Oktave Tasten und Lead"}, {"ENV ARP LFO", "Gitarren, Spielen, Bass"}, {"SEQ SEL GLO", "Drums, Raum, Setup"},
+        {"OCT -/+", "Oktave Tasten und Lead"}, {"ENV ARP LFO", "Gitarren, Spielen, Bass/Tonart"}, {"SEQ SEL GLO", "Drums, Raum, Setup"},
         {"Seite halten", "nur diese Seite zurueck"}};
     int i;
     cv_begin(240, 96, C_BLACK);
@@ -989,7 +1007,7 @@ static int arr_action(int k)
 static void page_reset(int b)
 {
     static const struct { int8_t btn, v1, v2; const char *name; } PG[] = {
-        {B_ENV, V_GTR, V_GTR2, "GITARREN"}, {B_ARP, V_PLAY, V_REC, "SPIELEN"}, {B_LFO, V_BASS, V_BASS, "BASS"},
+        {B_ENV, V_GTR, V_GTR2, "GITARREN"}, {B_ARP, V_PLAY, V_REC, "SPIELEN"}, {B_LFO, V_BASS, V_TONE, "BASS + TONART"},
         {B_SEQ, V_DRUM, V_DRUM2, "DRUMS"}, {B_SEL, V_ROOM, V_ROOM, "RAUM"}};
     int16_t r[P_NPARAMS];
     char t[28];
@@ -1002,6 +1020,7 @@ static void page_reset(int b)
             if (p1 >= 0) par_set(p1, r[p1]);
             if (p2 >= 0) par_set(p2, r[p2]);
         }
+        if (ui.page_from == PG[i].v1 || ui.page_from == PG[i].v2) view_set(ui.page_from);   /* halten blättert nicht */
         t[0] = 0; t_cat(t, PG[i].name);
         ui_say(t, "ZURUECK");                         /* (SAVE leuchtet: speichern zum Behalten) */
         ui.dirty = 1;
@@ -1105,6 +1124,7 @@ static void input(void)
         }
         if (ui.view == V_PIC && down) view_set(ui.pic_from == V_FX ? V_FX : ui.last_main);   /* PLAY, REC: wirken gleich */
         if (down) {
+            ui.page_from = ui.view;
             switch (k) {
             case B_PLAY:
                 if (!en_st.playing && ui.stop_t && now - ui.stop_t < 1500u) { ui_say("AUS", ""); }   /* zweiter STOP nach dem Schluss: bleibt aus */
@@ -1122,7 +1142,7 @@ static void input(void)
             case B_HOME: view_set(ui.view == V_SONG ? V_ALBUM : ui.view == V_ALBUM ? V_PIC : V_SONG); break;
             case B_ENV: view_set(ui.view == V_GTR ? V_GTR2 : V_GTR); ui.page_t = now; ui.page_btn = B_ENV; break;
             case B_ARP: view_set(ui.view == V_PLAY ? V_REC : V_PLAY); ui.page_t = now; ui.page_btn = B_ARP; break;
-            case B_LFO: view_set(V_BASS); ui.page_t = now; ui.page_btn = B_LFO; break;
+            case B_LFO: view_set(ui.view == V_BASS ? V_TONE : V_BASS); ui.page_t = now; ui.page_btn = B_LFO; break;
             case B_SEQ: view_set(ui.view == V_DRUM ? V_DRUM2 : V_DRUM); ui.page_t = now; ui.page_btn = B_SEQ; break;
             case B_SEL: view_set(V_ROOM); ui.page_t = now; ui.page_btn = B_SEL; break;
             case B_GLO: view_set(ui.view == V_SETUP ? V_SETUP2 : ui.view == V_SETUP2 ? V_GUIDE : V_SETUP); break;
@@ -1218,7 +1238,7 @@ static void input(void)
 static void lights(void)
 {
     uint32_t b = 0, kl = 0, kd = 0, k;
-    static const uint8_t VB[V_N] = {B_HOME, B_HOME, B_HOME, B_ENV, B_ENV, B_ARP, B_ARP, B_LFO, B_SEQ, B_SEQ, B_SEL, B_GLO, B_GLO, B_GLO, B_FX};
+    static const uint8_t VB[V_N] = {B_HOME, B_HOME, B_HOME, B_ENV, B_ENV, B_ARP, B_ARP, B_LFO, B_LFO, B_SEQ, B_SEQ, B_SEL, B_GLO, B_GLO, B_GLO, B_FX};
     if (!proj.leds) { plat_lights(0, 0, 0, 0, 0); return; }
     b |= 1u << VB[ui.view];
     if (en_st.playing && !(en_st.stopping && (plat_ms() / 250u & 1u))) b |= LED_PLAY_GREEN;   /* blinkt beim Ende */

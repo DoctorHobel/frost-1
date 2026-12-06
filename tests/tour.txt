@@ -32,6 +32,9 @@ shot rec.png
 tap LFO
 wait 300
 shot bass.png
+tap LFO
+wait 300
+shot tone.png
 tap SEQ
 wait 400
 shot drums.png
