@@ -22,7 +22,7 @@
 enum { OBJ_PROJ, OBJ_PANEL, OBJ_RIFFS, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
 #define PROJ_MAGIC 0x3154524Fu           /* "ORT1" */
-#define PROJ_FORMAT 2u                  /* 2: Stilprofile (Tonart je Stil, neue Rezepte) */
+#define PROJ_FORMAT 3u                  /* 2: Stilprofile (Tonart je Stil, neue Rezepte); 3: Akkordfolge (P_PROG) */
 #define RIFFS_MAGIC 0x31464952u          /* "RIF1" */
 #define NFAV 8
 

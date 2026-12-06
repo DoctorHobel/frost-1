@@ -50,20 +50,28 @@ typedef struct {
     int16_t slot[EN_NSTYLES][V1_NP];
     uint8_t pic_after, leds, rsv[14];
 } project_v1_t;
+/* Speicherstand von 0.2-beta (Format 2): 47 Werte, ohne die Akkordfolge (die wird Auto) */
+#define V2_NP 47
+typedef struct {
+    uint32_t magic, format;
+    int16_t par[V2_NP];
+    int16_t slot[EN_NSTYLES][V2_NP];
+    uint8_t pic_after, leds, rsv[14];
+} project_v2_t;
+typedef char v2_np_ok[P_PROG == V2_NP ? 1 : -1];        /* Format 2 endet genau vor der Akkordfolge */
 static int16_t mask_of(const int16_t *p) { return (int16_t)en_scale_mask(p[P_SCALE] == SC_CUSTOM ? 0 : p[P_SCALE]); }
-static int project_from_v1(const project_v1_t *o)
+static void take_old(const int16_t *par, const int16_t *slot, int np)   /* die ersten np Werte übernehmen, der Rest wie neu */
 {
     int p, s;
-    if (o->magic != PROJ_MAGIC || o->format != 1u) return -1;
     project_defaults();
-    for (p = 0; p < V1_NP; p++) {
-        proj.par[p] = o->par[p];
-        for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][p] = o->slot[s][p];
+    for (p = 0; p < np; p++) {
+        proj.par[p] = par[p];
+        for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][p] = slot[s * np + p];
     }
-    proj.par[P_CMASK] = mask_of(proj.par);
-    for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][P_CMASK] = mask_of(proj.slot[s]);
-    proj.pic_after = (uint8_t)(o->pic_after ? (o->pic_after > 3 ? 4 : o->pic_after + 1) : 0);
-    proj.leds = o->leds;
+}
+static int old_ok(void)
+{
+    int p, s;
     if (!proj_ok()) { project_defaults(); return -1; }
     for (s = 0; s < EN_NSTYLES; s++)                         /* (die Fächer prüft proj_ok nicht: hier) */
         for (p = 0; p < P_NPARAMS; p++) {
@@ -72,12 +80,32 @@ static int project_from_v1(const project_v1_t *o)
         }
     return 0;
 }
+static int project_from_v1(const project_v1_t *o)
+{
+    int s;
+    if (o->magic != PROJ_MAGIC || o->format != 1u) return -1;
+    take_old(o->par, &o->slot[0][0], V1_NP);
+    proj.par[P_CMASK] = mask_of(proj.par);
+    for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][P_CMASK] = mask_of(proj.slot[s]);
+    proj.pic_after = (uint8_t)(o->pic_after ? (o->pic_after > 3 ? 4 : o->pic_after + 1) : 0);
+    proj.leds = o->leds;
+    return old_ok();
+}
+static int project_from_v2(const project_v2_t *o)
+{
+    if (o->magic != PROJ_MAGIC || o->format != 2u) return -1;
+    take_old(o->par, &o->slot[0][0], V2_NP);
+    proj.pic_after = o->pic_after;
+    proj.leds = o->leds;
+    return old_ok();
+}
 
 int project_load(void)
 {
-    static union { project_t now; project_v1_t v1; } buf;
+    static union { project_t now; project_v1_t v1; project_v2_t v2; } buf;
     int rc = 0, i, n = plat_store_load(OBJ_PROJ, &buf, sizeof buf);
     if (n == (int)sizeof(project_v1_t) && buf.v1.format == 1u) rc = project_from_v1(&buf.v1);
+    else if (n == (int)sizeof(project_v2_t) && buf.v2.format == 2u) rc = project_from_v2(&buf.v2);
     else {
         proj = buf.now;
         if (n != (int)sizeof proj || !proj_ok()) { project_defaults(); rc = -1; }

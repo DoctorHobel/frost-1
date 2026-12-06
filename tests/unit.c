@@ -159,7 +159,7 @@ static void theory_tests(void)
         check(r3 == 2 && m == 0x091, "Custom: mindestens 3 Toene bleiben an");
         r3 = en_scale_toggle(0x091, 2, &m);
         check(r3 == 0 && m == 0x095, "Custom: bei 3 Toenen darf einer dazu");
-        check(PARAMS[P_SCALE].hi == SC_CUSTOM && !strcmp(EN_SCALE_NAME[SC_CUSTOM], "Custom"), "Custom: ALGORITHM erreicht Custom (letzter Wert)");
+        check(PARAMS[P_SCALE].hi == SC_CUSTOM && !strcmp(EN_SCALE_NAME[SC_CUSTOM], "Custom"), "Custom: Custom ist der letzte Skalenwert");
         par[P_CMASK] = 0x0A1; par[P_SCALE] = SC_CUSTOM;
         check(en_scale_mask(SC_CUSTOM) == 0x0A1, "Custom: die Maske speist die Skala");
         {
@@ -271,6 +271,53 @@ static void theory_tests(void)
     }
 }
 
+static void prog_tests(void)                     /* ALGORITHM: die Akkordfolge des Stils */
+{
+    char t[120];
+    int st, v, ok = 1, auto_same = 1, r, s;
+    static riff_t keep[R_N];
+    for (st = 0; st < EN_NSTYLES; st++) {
+        style_set(st); do_cmds();
+        par[P_PROG] = 0; compose(4242u);
+        for (r = 0; r < R_N; r++) keep[r] = riffs[r];
+        for (v = 1; v <= en_prog_count(st); v++) {
+            par[P_PROG] = v; compose(4242u);
+            for (r = 0; r < R_N; r++) {                    /* jedes Akkord-Riff: seine Grundtöne sind genau die Folge */
+                const riff_t *R = &riffs[r];
+                int bl = R->blen ? R->blen : 16;
+                if (R->kind != RK_CHORD) continue;
+                for (s = 0; s < 4 && s < R->bars; s++)
+                    if (((R->root[s * bl] % 12) + 12) % 12 != PROGS[st][v - 1][s]) ok = 0;
+            }
+        }
+        par[P_PROG] = 0; compose(4242u);
+        for (r = 0; r < R_N; r++) if (memcmp(&keep[r], &riffs[r], sizeof keep[r])) auto_same = 0;
+    }
+    snprintf(t, sizeof t, "Folge fest: jedes Akkord-Riff spielt genau die gewaehlte Folge (alle Stile, alle Folgen)");
+    check(ok, t);
+    check(auto_same, "Folge Auto: derselbe Song wie vorher (Seed gibt dieselben Riffs)");
+    {
+        char b[40];
+        en_prog_text(ST_RAW, 1, en_scale_mask(0), 1, b, sizeof b);
+        snprintf(t, sizeof t, "Folge als Stufen: Raw 1 = \"%s\" (soll i bii i bvii)", b);
+        check(!strcmp(b, "i bii i bvii"), t);
+        en_prog_text(ST_GAZE, 2, en_scale_mask(7), 0, b, sizeof b);
+        snprintf(t, sizeof t, "Folge als Stufen: Blackgaze 2 in Dur = \"%s\" (soll I III vi IV)", b);
+        check(!strcmp(b, "I III vi IV") || !strcmp(b, "I iii vi IV"), t);
+    }
+    /* vorgemerkt: nur die Folge wechselt, der Song bleibt */
+    style_set(ST_RAW); do_cmds(); song_start(777u);
+    {
+        uint32_t sd = seed_now; int np = nparts, pi = part_i;
+        en_stage(P_PROG, 3); en_switch(); do_cmds();
+        playing = 1; if (sw_armed) do_switch();
+        check(seed_now == sd && nparts == np && part_i == pi && par[P_PROG] == 3 && prog_built == 3,
+              "Folge vorgemerkt: auf der Eins neue Riffs, derselbe Song (Seed, Form, Teil)");
+        playing = 0;
+    }
+    en_set(P_PROG, 0); do_cmds();
+}
+
 static void journey_tests(void)                 /* Reise: der Stil bleibt immer, Manchmal/Oft verschieben nur die Tonart */
 {
     char t[120];
@@ -313,5 +360,6 @@ int main(void)
     check(b[1] - b[0] == 6, t);
     theory_tests();
     journey_tests();
+    prog_tests();
     return fails ? 1 : 0;
 }

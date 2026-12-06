@@ -4,7 +4,7 @@
  *
  * Bildschirm 240 x 240: Kopf (28), Seite (144), Regler (68).
  * HOME Song -> Album -> Bild | ENV Gitarren 1/2 | ARP Spielen / Rekorder | LFO Bass | SEQ Drums 1/2 | SEL Raum
- * GLO Setup 1/2 -> Anleitung | FX Effekte (Tasten = Effekte) | ALGORITHM Skala | PRESETS Stil | SELECT Seite
+ * GLO Setup 1/2 -> Anleitung | FX Effekte (Tasten = Effekte) | ALGORITHM Akkordfolge | PRESETS Stil | SELECT Seite
  * (HOME halten + SELECT: Tempo) | PLAY spielt/ruht | REC Riff aufnehmen | EDIT tippen: Bann, halten: neuer Song
  * SAVE tippen: speichern, halten: Stil zurück | OCT-/OCT+ Oktave der Tasten und der Lead */
 
@@ -53,7 +53,8 @@ static const char *help_of(int p)
     case P_LLVL: return "Lautstaerke der Lead-Gitarre.";
     case P_LOCT: return "Oktave der Lead und der Tasten. Auch OCT- / OCT+.";
     case P_KEYS: return "Halten: Gitarren schlagen an. Lead: Melodie. Arrangeur: Songteile. Skala: Taste schaltet ihren Ton.";
-    case P_SCALE: return "Tonleiter der Riffs. Custom: eigene Toene (Tasten-Modus Skala).";
+    case P_SCALE: return "Tonleiter der Riffs (gehoert zum Stil). Custom: eigene Toene (Tasten-Modus Skala).";
+    case P_PROG: return "ALGORITHM: Akkordfolge des Stils. Auto = jedes Riff eine eigene.";
     case P_VOICING: return "Ein Finger = ein Akkord: Power, Moll, Offen (sus2). Exakt: genau die Tasten.";
     case P_KRATE: return "Anschlagtempo beim Halten.";
     case P_OWN: return "Wie oft der Generator deine aufgenommenen Riffs einbaut.";
@@ -85,7 +86,7 @@ static const char *help_of(int p)
     case P_VOX: return "Lautstaerke von Schrei, Growl, Fluestern.";
     case P_FXREV: return "Hall auf Effekten und Stimmen.";
     case UP_PIC: return "Der Mood-Screen kommt, wenn nichts beruehrt wird.";
-    case P_SWITCH: return "Stil, Skala, neuer Song: wann der Wechsel kommt.";
+    case P_SWITCH: return "Stil, Akkordfolge, neuer Song: wann der Wechsel kommt.";
     case UP_LEDS: return "Lichter der Tasten und Knoepfe.";
     case UP_SLOT: return "Fach fuer gemerkte Songs. SAVE merkt, EDIT laedt.";
     default: return "";
@@ -119,7 +120,7 @@ static struct {
     int splash;                              /* der Splash läuft */
     uint32_t splash_t0, splash_fade_t, splash_fade_len;
     uint32_t face_t, face_next;              /* Mood-Screen: der letzte Blitz, der nächste */
-    int pend_style, pend_scale, pend_new;    /* vorgemerkt (-1 / 0: nichts) */
+    int pend_style, pend_prog, pend_new;     /* vorgemerkt (-1 / 0: nichts) */
     uint32_t pend_t;                         /* zuletzt gewählt (nach 1,5 s Ruhe wird scharf geschaltet) */
     int pend_armed;
     int pic_from;                            /* aus welcher Seite der Mood-Screen kam (FX: die Tasten bleiben Effekte) */
@@ -484,10 +485,25 @@ static const char *song_title(void)
 }
 
 /* ================================================================== der vorgemerkte Wechsel */
-/* PRESETS (Stil), ALGORITHM (Skala) und ein neuer Song (EDIT halten, Arrangeur) während der Wiedergabe: erst vormerken,
+/* PRESETS (Stil), ALGORITHM (Akkordfolge) und ein neuer Song (EDIT halten, Arrangeur) während der Wiedergabe: erst vormerken,
  * nach 1,5 s ohne weiteres Drehen scharf schalten, die Engine wechselt am Wechselpunkt (Setup 2: Wechsel) auf der Eins. */
-static int pend_any(void) { return ui.pend_style >= 0 || ui.pend_scale >= 0 || ui.pend_new; }
-static void pend_clear(void) { ui.pend_style = -1; ui.pend_scale = -1; ui.pend_new = 0; ui.pend_armed = 0; }
+static int pend_any(void) { return ui.pend_style >= 0 || ui.pend_prog >= 0 || ui.pend_new; }
+static void pend_clear(void) { ui.pend_style = -1; ui.pend_prog = -1; ui.pend_new = 0; ui.pend_armed = 0; }
+/* die Folge v des Stils st als Stufen ("i bII i bVII"), mit Dur/Moll aus der Skala des Stils */
+static void prog_label(int st, int v, char *b, int n)
+{
+    const int16_t *q = st == proj.par[P_STYLE] % EN_NSTYLES ? proj.par : proj.slot[st % EN_NSTYLES];
+    uint16_t m = q[P_SCALE] == SC_CUSTOM ? (uint16_t)q[P_CMASK] : en_scale_mask(q[P_SCALE]);
+    en_prog_text(st, v, m, q[P_MINOR], b, n);
+}
+static void prog_say(int st, int v)
+{
+    char a[12], b[28];
+    a[0] = 0;
+    if (v <= 0) t_cat(a, "FOLGE"); else { char n[4]; t_cat(a, "FOLGE "); t_int(n, v); t_cat(a, n); }
+    if (v <= 0) { b[0] = 0; t_cat(b, "AUTO"); } else prog_label(st, v, b, sizeof b);
+    ui_say(a, b);
+}
 static void pend_cancel(void) { if (ui.pend_armed) en_switch_cancel(); pend_clear(); }
 static void pend_touch(void)             /* gewählt: (wieder) warten */
 {
@@ -503,7 +519,7 @@ static void pend_arm(void)
     if (st >= 0 && st != proj.par[P_STYLE] % EN_NSTYLES)
         for (p = 0; p < P_NPARAMS; p++) if (!global_par(p)) t[p] = proj.slot[st][p];
     if (st >= 0) t[P_STYLE] = (int16_t)st;
-    if (ui.pend_scale >= 0) t[P_SCALE] = (int16_t)ui.pend_scale;
+    if (ui.pend_prog >= 0) t[P_PROG] = (int16_t)ui.pend_prog;
     for (p = 0; p < P_NPARAMS; p++) if (t[p] != proj.par[p]) en_stage(p, t[p]);
     en_switch();
     ui.pend_armed = 1;
@@ -513,8 +529,9 @@ static void pend_arm(void)
 static void pend_done(void)              /* die Engine hat gewechselt: die Oberfläche übernimmt die Werte */
 {
     if (ui.pend_style >= 0 && ui.pend_style != proj.par[P_STYLE] % EN_NSTYLES) project_style(ui.pend_style);
-    if (ui.pend_scale >= 0) { proj.par[P_SCALE] = (int16_t)ui.pend_scale; en_set(P_SCALE, ui.pend_scale); }
-    if (ui.pend_style >= 0 || ui.pend_scale >= 0) { ui.dirty = 1; ui_say(EN_STYLE_NAME[proj.par[P_STYLE] % EN_NSTYLES], EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]); }
+    if (ui.pend_prog >= 0) { proj.par[P_PROG] = (int16_t)ui.pend_prog; en_set(P_PROG, ui.pend_prog); }
+    if (ui.pend_prog >= 0 && ui.pend_style < 0) { ui.dirty = 1; prog_say(proj.par[P_STYLE] % EN_NSTYLES, proj.par[P_PROG]); }
+    else if (ui.pend_style >= 0) { ui.dirty = 1; ui_say(EN_STYLE_NAME[proj.par[P_STYLE] % EN_NSTYLES], ""); }
     else ui_say("NEUER SONG", "");
     pend_clear();
 }
@@ -527,8 +544,8 @@ static void draw_header(void)
     cv_begin(240, 28, C_BLACK);
     if (pend_any()) {                                    /* vorgemerkt: was kommt, und der Countdown */
         int st = ui.pend_style >= 0 ? ui.pend_style : proj.par[P_STYLE] % EN_NSTYLES;
-        int x = cv_text(6, 6, &FONT_B, ui.pend_new && ui.pend_style < 0 && ui.pend_scale < 0 ? "NEU" : EN_STYLE_SHORT[st], C_WHITE);
-        if (ui.pend_scale >= 0) x = cv_text(x + 6, 9, &FONT_S, EN_SCALE_NAME[ui.pend_scale % EN_NSCALES], C_HI);
+        int x = cv_text(6, 6, &FONT_B, ui.pend_new && ui.pend_style < 0 && ui.pend_prog < 0 ? "NEU" : EN_STYLE_SHORT[st], C_WHITE);
+        if (ui.pend_prog >= 0) { char pl[28]; prog_label(st, ui.pend_prog, pl, sizeof pl); x = cv_text(x + 6, 9, &FONT_S, pl, C_HI); }
         else if (ui.pend_new && ui.pend_style < 0) x = cv_text(x + 6, 9, &FONT_S, "SONG", C_HI);
         if (!ui.pend_armed) {                            /* noch am Wählen: der Balken füllt sich in 1,5 s */
             uint32_t d = now - ui.pend_t;
@@ -682,12 +699,12 @@ static void draw_song(void)
     }
     /* Feel und Akkorde */
     cv_text(4, 26, &FONT_B, EN_FEEL_NAME[en_st.feel % FE_N], en_st.feel == FE_BLAST ? C_WHITE : C_HI);
-    {                                                  /* Tonart und Skala, rechts */
+    {                                                  /* Tonart und Akkordfolge, rechts */
         char k[24];
         k[0] = 0;
         t_cat(k, NOTE_NAME[ui_root() % 12]);
-        t_cat(k, " ");
-        t_cat(k, EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]);
+        t_cat(k, proj.par[P_PROG] > 0 ? " FOLGE " : " AUTO");
+        if (proj.par[P_PROG] > 0) { char n[4]; t_int(n, proj.par[P_PROG]); t_cat(k, n); }
         cv_text(236 - text_w(&FONT_XS, k), 31, &FONT_XS, k, C_GRAY);
     }
     x = 78;
@@ -903,7 +920,7 @@ static void draw_guide(void)
     static const char *const G[][2] = {
         {"PLAY", "spielt / ruht"}, {"REC", "Riff aufnehmen"}, {"EDIT", "tippen: Bann, halten: Song"},
         {"SAVE", "speichern, halten: Stil zurueck"}, {"HOME", "Song, Album, Mood"}, {"FX", "Effekte (halten + Taste)"},
-        {"PRESETS", "Stil"}, {"ALGORITHM", "Skala (Custom: Tasten)"}, {"SELECT", "Seite (HOME + : Tempo)"},
+        {"PRESETS", "Stil"}, {"ALGORITHM", "Akkordfolge (Auto, 1..)"}, {"SELECT", "Seite (HOME + : Tempo)"},
         {"OCT -/+", "Oktave Tasten und Lead"}, {"ENV ARP LFO", "Gitarren, Spielen, Bass"}, {"SEQ SEL GLO", "Drums, Raum, Setup"}};
     int i;
     cv_begin(240, 96, C_BLACK);
@@ -965,7 +982,6 @@ static void scale_key(int pc)
     a[0] = 0; t_cat(a, NOTE_NAME[(ui_root() + pc) % 12]);
     if (rc == 1) { ui_say(a, "GRUNDTON BLEIBT"); return; }
     if (rc == 2) { ui_say("MINDESTENS", "3 TOENE"); return; }
-    if (ui.pend_scale >= 0) { ui.pend_scale = -1; if (pend_any()) pend_touch(); else pend_cancel(); }   /* (eine gewählte feste Skala verfällt) */
     if (proj.par[P_SCALE] != SC_CUSTOM) par_set(P_SCALE, SC_CUSTOM);
     par_set(P_CMASK, out);
     ui_say(a, out >> pc & 1u ? (en_st.playing ? "AN, AB NAECHSTEM TEIL" : "AN") : (en_st.playing ? "AUS, AB NAECHSTEM TEIL" : "AUS"));
@@ -1124,16 +1140,16 @@ static void input(void)
                 cur = ((cur + (e > 0 ? 1 : -1)) % n + n) % n;
                 view_set(PAGE_ORDER[cur]);
             }
-        } else if (k == EN_ALGO) {
-            if (en_st.playing) {                             /* vormerken */
-                int base = ui.pend_scale >= 0 ? ui.pend_scale : ui.pend_style >= 0 && ui.pend_style != proj.par[P_STYLE] % EN_NSTYLES
-                                                                 ? proj.slot[ui.pend_style][P_SCALE] : proj.par[P_SCALE];
-                ui.pend_scale = ((base + (e > 0 ? 1 : -1)) % EN_NSCALES + EN_NSCALES) % EN_NSCALES;
+        } else if (k == EN_ALGO) {                           /* die Akkordfolge des Stils: Auto, 1..n (rundum) */
+            int st = ui.pend_style >= 0 ? ui.pend_style : proj.par[P_STYLE] % EN_NSTYLES, n = en_prog_count(st) + 1;
+            int base = ui.pend_prog >= 0 ? ui.pend_prog : st != proj.par[P_STYLE] % EN_NSTYLES ? proj.slot[st][P_PROG] : proj.par[P_PROG];
+            int v = ((base + (e > 0 ? 1 : -1)) % n + n) % n;
+            if (en_st.playing) {                             /* vormerken: auf der Eins, derselbe Song */
+                ui.pend_prog = v;
                 pend_touch();
             } else {
-                par_set(P_SCALE, proj.par[P_SCALE] + (e > 0 ? 1 : -1));
-                ui_say("SKALA", EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]);
-                ui.style_t = now;                            /* der nächste Song nimmt sie */
+                par_set(P_PROG, v);
+                prog_say(st, v);
             }
         } else if (k == EN_PRESET) {
             if (en_st.playing) {

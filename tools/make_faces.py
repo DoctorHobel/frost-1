@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 Jaroslaw Kollar (FROST-1)
-# Die Mood-Figuren für Splash und Mood-Screen: Jaros Bilder in art/moods/ (Graustufen-Pixelart, 816 x 1024,
+# Die Mood-Figuren für Splash und Mood-Screen: die Bilder in art/moods/ (Graustufen-Pixelart, 816 x 1024,
 # Hintergrund durchsichtig), auf das Pixelraster der Vorlage verkleinert (1/6: 136 x 170) und auf 16 Stufen gebracht
 # (4 Bit je Pixel, 0 = durchsichtig, 1..15 = schwarz .. weiß). Ergebnis: app/faces.h (Vorschauen mit --png DIR).
 #   python3 tools/make_faces.py [--png DIR]

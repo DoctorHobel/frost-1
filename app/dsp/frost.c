@@ -88,6 +88,7 @@ static const en_param_t PARAMS[P_NPARAMS] = {
     {"Rec-Takte", 0, 1, 1},
     {"FX-Pegel", 0, 100, 70}, {"Auto-FX", 0, 100, 20}, {"Stimmen", 0, 100, 70}, {"FX-Hall", 0, 100, 50},
     {"Reise", 0, 3, 2}, {"Lautspr.", 0, 2, 0}, {"Schlaf", 0, 3, 0}, {"Wechsel", 0, 2, 0}, {"Maske", 1, 4095, 0x5AB},
+    {"Folge", 0, 8, 0},
 };
 const en_param_t *en_param_info(int i) { return &PARAMS[i < 0 ? 0 : i >= P_NPARAMS ? P_NPARAMS - 1 : i]; }
 
@@ -126,6 +127,7 @@ void en_param_text(int i, int v, char *b)
     case P_VOICING: s_cpy(b, VON[v % VO_N], 12); break;
     case P_RECLEN: s_cpy(b, v ? "4 Takte" : "2 Takte", 12); break;
     case P_JOURNEY: s_cpy(b, JOURN[v & 3], 12); break;
+    case P_PROG: if (v <= 0) s_cpy(b, "Auto", 12); else { b[0] = 'F'; b[1] = 'o'; b[2] = 'l'; b[3] = 'g'; b[4] = 'e'; b[5] = ' '; b[6] = (char)('0' + v % 10); b[7] = 0; } break;
     case P_SPEAKER: s_cpy(b, SPKN[v % 3], 12); break;
     case P_SLEEP: s_cpy(b, SLEEPN[v & 3], 12); break;
     case P_SWITCH: s_cpy(b, v == 2 ? "Teilende" : v == 1 ? "4 Takte" : "Taktende", 12); break;
@@ -212,7 +214,7 @@ void en_out(int hp) { post(C_OUT, (uint32_t)hp, 0); }
 static int16_t par_stage[P_NPARAMS];             /* nur die Engine schreibt sie (C_STAGE): kein Wettlauf */
 static uint32_t stage_mask[(P_NPARAMS + 31) / 32];
 static int sw_armed;
-static void do_switch(void);
+static int do_switch(void);
 void en_stage(int p, int v)
 {
     if (p < 0 || p >= P_NPARAMS) return;
@@ -777,7 +779,39 @@ static int wpick(const uint8_t *w, int n)
     return 0;
 }
 static int st_now(void) { return par[P_STYLE] % EN_NSTYLES; }
-static const int8_t *prog_pick(void) { int st = st_now(); return PROGS[st][cpick(NPROG[st])]; }
+static int prog_built;                   /* die Folge (P_PROG), mit der die Riffs gebaut sind */
+static const int8_t *prog_pick(void)     /* Auto: je Riff eine gewürfelte Folge; sonst die gewählte (der Würfel rollt trotzdem: */
+{                                        /*  der Rest des Songs bleibt derselbe) */
+    int st = st_now(), k = cpick(NPROG[st]), f = par[P_PROG];
+    if (f >= 1 && f <= NPROG[st]) k = f - 1;
+    return PROGS[st][k];
+}
+int en_prog_count(int style) { return NPROG[((style % EN_NSTYLES) + EN_NSTYLES) % EN_NSTYLES]; }
+void en_prog_text(int style, int v, uint16_t mask, int minor, char *buf, int n)
+{
+    static const char *const UP[12] = {"I", "bII", "II", "bIII", "III", "IV", "bV", "V", "bVI", "VI", "bVII", "VII"};
+    static const char *const LO[12] = {"i", "bii", "ii", "biii", "iii", "iv", "bv", "v", "bvi", "vi", "bvii", "vii"};
+    int st = ((style % EN_NSTYLES) + EN_NSTYLES) % EN_NSTYLES, b, k = 0;
+    if (n < 1) return;
+    buf[0] = 0;
+    if (v < 1 || v > NPROG[st]) { s_cpy(buf, "Auto", n); return; }
+    for (b = 0; b < 4; b++) {
+        int r = PROGS[st][v - 1][b], th, fi, i;
+        if (minor) { th = 3; fi = 7; }
+        else {
+            th = (mask >> ((r + 3) % 12) & 1u) ? 3 : (mask >> ((r + 4) % 12) & 1u) ? 4 : 0;
+            fi = (mask >> ((r + 7) % 12) & 1u) ? 7 : (mask >> ((r + 6) % 12) & 1u) ? 6 : 7;
+        }
+        const char *name = th == 4 ? UP[r] : th == 3 ? LO[r] : UP[r];
+        char t[8];
+        i = 0; while (name[i] && i < 5) { t[i] = name[i]; i++; }
+        if (th == 0) t[i++] = '5'; else if (fi == 6 && th == 3) { t[i++] = 'o'; }
+        t[i] = 0;
+        if (b && k < n - 1) buf[k++] = ' ';
+        for (i = 0; t[i] && k < n - 1; i++) buf[k++] = t[i];
+        buf[k] = 0;
+    }
+}
 static int meter_pick(void) { return wpick(METER_W[st_now()], 4); }
 static int beat_len(int meter) { return meter == M_68 ? 6 : 4; }
 
@@ -1092,6 +1126,7 @@ static void compose(uint32_t seed)
     srng = seed ? seed : 1u;
     for (i = 0; i < 4; i++) xr(&srng);
     cur_mask = en_scale_mask(par[P_SCALE]);
+    prog_built = par[P_PROG];
     int m = meter_pick(), m2 = crand() < 0.3f + 0.4f * chaos ? meter_pick() : m;
 #define L(x) (crand() < (x) * lead)
     nparts = 0;
@@ -1707,7 +1742,7 @@ static void do_cmds(void)
             break;
         case C_OUT: headphones = (int)a; break;
         case C_STAGE: if (b < P_NPARAMS) { par_stage[b] = (int16_t)(uint16_t)a; stage_mask[b >> 5] |= 1u << (b & 31); } break;
-        case C_SWITCH: sw_armed = 1; en_st.sw_armed = 1; if (!playing) { do_switch(); step_abs = -1; } break;
+        case C_SWITCH: sw_armed = 1; en_st.sw_armed = 1; if (!playing && do_switch()) step_abs = -1; break;
         case C_SWCANCEL: { int i; sw_armed = 0; en_st.sw_armed = 0; for (i = 0; i < (int)(sizeof stage_mask / 4); i++) stage_mask[i] = 0; break; }
         case C_PANIC: { int i; for (i = 0; i < 3; i++) mute_gtr(i, 0.0f); playing = 0; nheld = 0; fx_on = 0; break; }
         default: break;
@@ -1726,17 +1761,26 @@ static int sw_bars_left(int bar_next)    /* ganze Takte nach dem laufenden bis z
     return left < 0 ? 0 : left;
 }
 static int sw_due(void) { return par[P_SWITCH] == 0 || bar_i >= cur_part()->bars || sw_bars_left(bar_i) == 0; }
-static void do_switch(void)
+static int do_switch(void)                 /* 1: ein neuer Song, 0: nur neue Harmonien */
 {
-    int p;
+    int p, prog = 0, other = 0;
     for (p = 0; p < P_NPARAMS; p++)
-        if (stage_mask[p >> 5] >> (p & 31) & 1u) { par[p] = par_stage[p]; par_ui[p] = par_stage[p]; }
+        if (stage_mask[p >> 5] >> (p & 31) & 1u) {
+            if (p == P_PROG) prog = 1; else if (par_stage[p] != par[p]) other = 1;
+            par[p] = par_stage[p]; par_ui[p] = par_stage[p];
+        }
     for (p = 0; p < (int)(sizeof stage_mask / 4); p++) stage_mask[p] = 0;
     sw_armed = 0; en_st.sw_armed = 0; en_st.sw_left = 0;
     en_st.sw_count++;
+    if (prog && !other) {                                  /* nur die Folge: derselbe Song, neue Harmonien, das Riff von vorn */
+        riffs_refresh();
+        part_start = step_abs < 0 ? 0 : step_abs;
+        return 0;
+    }
     key_off = 0;
     song_start(0);
     step_abs = 0;                                          /* (wir sind schon auf der Eins des neuen Songs) */
+    return 1;
 }
 static void on_step(void)
 {
@@ -1781,7 +1825,7 @@ static void on_step(void)
             if (cur_part()->type != PT_INTRO && cur_part()->type != PT_OUTRO && frand() * 100.0f < 60.0f + (float)par[P_CYM] * 0.4f) crash.env = 1.0f;
         } else if (bann && bar_i >= cur_part()->bars) bar_i = 0;
         if (next_req == 2) { next_req = 0; crash.env = 1.0f; kick_trig(1.0f); }
-        if (bar_i == 0 && en_scale_mask(par[P_SCALE]) != cur_mask) riffs_refresh();   /* Skala geändert: neue Riffs ab diesem Teil */
+        if (bar_i == 0 && (en_scale_mask(par[P_SCALE]) != cur_mask || par[P_PROG] != prog_built)) riffs_refresh();   /* Skala oder Folge geändert: neue Riffs ab diesem Teil */
         if (bar_i == 0) part_start = step_abs;            /* ein neuer Teil (oder der Bann von vorn): das Riff von vorn */
         blen_now = riff_blen(cur_riff());
         if (cur_part()->bars && bar_i % 4 == 0 && bar_i && frand() < (float)par[P_CYM] * 0.008f) crash.env = 0.8f;
@@ -2066,7 +2110,8 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     do_cmds();
     if ((par[P_ROOT] | par[P_STYLE] << 8) != key_home) { key_home = par[P_ROOT] | par[P_STYLE] << 8; key_off = 0; }   /* Tonart oder Stil von Hand: die Reise beginnt in der Grundtonart */
     en_st.key_off = (uint8_t)key_off;
-    if (sw_armed && !playing) { do_switch(); step_abs = -1; }     /* (nach einem STOP: sofort) */
+    if (sw_armed && !playing && do_switch()) step_abs = -1;     /* (nach einem STOP: sofort) */
+    if (!playing && par[P_PROG] != prog_built) riffs_refresh();   /* Folge im Stopp gewählt: die Riffs gleich neu */
     if (!playing && play_fade <= 0.0f) {                 /* Ruhe: nichts klingt, nichts wird gerechnet */
         if (!idle) { idle = 1; silence_all(); }
         for (i = 0; i < 2u * n; i++) out[i] = 0;

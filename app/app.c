@@ -30,6 +30,7 @@ int app_expect(const char *what, int *got)
     if (!strcmp(what, "view")) *got = ui.view;
     else if (!strcmp(what, "splash")) *got = ui.splash;
     else if (!strcmp(what, "scale")) *got = proj.par[P_SCALE];
+    else if (!strcmp(what, "prog")) *got = proj.par[P_PROG];
     else if (!strcmp(what, "cmask")) *got = proj.par[P_CMASK];
     else if (!strcmp(what, "keysmode")) *got = proj.par[P_KEYS];
     else if (!strcmp(what, "migrate_v1")) {              /* ein Speicherstand von 0.1-beta: lädt er? (stellt danach zurück) */
@@ -45,6 +46,23 @@ int app_expect(const char *what, int *got)
              proj.slot[ST_GAZE][P_CMASK] == (int16_t)en_scale_mask(proj.slot[ST_GAZE][P_SCALE]);
         o.format = 7u;
         ok = ok && project_from_v1(&o) != 0;                 /* ein fremdes Format: nicht übernommen */
+        proj = keep;
+        *got = ok;
+    }
+    else if (!strcmp(what, "migrate_v2")) {              /* ein Speicherstand von 0.2-beta: alles bleibt, die Folge wird Auto */
+        static project_v2_t o;
+        project_t keep = proj;
+        int p, s, ok;
+        o.magic = PROJ_MAGIC; o.format = 2u; o.pic_after = 3; o.leds = 0;
+        { int16_t r[P_NPARAMS]; en_style_recipe(ST_DSBM, r); for (p = 0; p < V2_NP; p++) o.par[p] = r[p]; }
+        o.par[P_STYLE] = ST_DSBM; o.par[P_TEMPO] = 77; o.par[P_SCALE] = SC_CUSTOM; o.par[P_CMASK] = 0x0A9; o.par[P_SWITCH] = 2;
+        for (s = 0; s < EN_NSTYLES; s++) { int16_t r[P_NPARAMS]; en_style_recipe(s, r); for (p = 0; p < V2_NP; p++) o.slot[s][p] = r[p]; }
+        o.slot[ST_GAZE][P_TEMPO] = 141;
+        ok = project_from_v2(&o) == 0 && proj.par[P_TEMPO] == 77 && proj.par[P_STYLE] == ST_DSBM && proj.par[P_CMASK] == 0x0A9 &&
+             proj.par[P_SWITCH] == 2 && proj.par[P_PROG] == 0 && proj.slot[ST_GAZE][P_TEMPO] == 141 && proj.slot[ST_GAZE][P_PROG] == 0 &&
+             proj.pic_after == 3 && proj.leds == 0;
+        o.format = 1u;
+        ok = ok && project_from_v2(&o) != 0;
         proj = keep;
         *got = ok;
     }

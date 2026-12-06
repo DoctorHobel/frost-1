@@ -40,6 +40,7 @@ enum {
     P_SLEEP,                                   /* Nachtwache: Ausblenden nach 0, 30, 60, 90 min */
     P_SWITCH,                                  /* ein vorgemerkter Wechsel kommt: 0 am Taktende, 1 nach 4 Takten, 2 am Teilende */
     P_CMASK,                                   /* die Custom-Skala: Bit n = Halbton n über dem Grundton (12 Bit, je Stil) */
+    P_PROG,                                    /* die Akkordfolge (ALGORITHM): 0 Auto (je Riff gewürfelt), 1..n eine Folge des Stils */
     P_NPARAMS
 };
 typedef struct {
@@ -67,6 +68,9 @@ void en_style_recipe(int style, int16_t *par);   /* die Werte eines Stils (Rezep
 #define SC_CUSTOM 9                                /* die eigene Skala: P_CMASK */
 extern const char *const EN_SCALE_NAME[EN_NSCALES];
 uint16_t en_scale_mask(int scale);           /* Bit n: Halbton n über dem Grundton gehört zur Skala (Custom: P_CMASK) */
+int en_prog_count(int style);                  /* wie viele Akkordfolgen der Stil hat (P_PROG: 0 Auto, 1..n) */
+/* die Folge v (P_PROG) des Stils als Stufen, z. B. "i bII i bVII" (Auto: "Auto"); Dur/Moll aus Skalenmaske und Moll-Zwang */
+void en_prog_text(int style, int v, uint16_t mask, int minor, char *buf, int n);
 int en_chord_quality(int rel);                 /* der Akkord auf der Stufe rel (Halbtöne über der Tonart): 0 Moll, 1 Dur, 2 vermindert, 3 Powerchord */
 /* einen Ton der Custom-Skala schalten (pc 0..11 über dem Grundton): 0 ok, 1 der Grundton bleibt, 2 mindestens 3 Töne */
 int en_scale_toggle(uint16_t mask, int pc, uint16_t *out);

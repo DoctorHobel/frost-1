@@ -346,10 +346,17 @@ d, log = run("home_cycle", ["wait 2000", "tap ENV", "tap HOME", "expect view 0",
 finding("Bedienung", "FAIL" not in log, "HOME: Song -> Album -> Bild -> Song, aus dem Bild zurueck zum Song", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 # Custom-Skala: Tasten-Modus Skala, Grundton-Schutz, mindestens 3 Toene, ALGORITHM bis Custom, SAVE + Neustart,
 # Speicherstand von 0.1-beta, SAVE gehalten = Rezept
-d, log = run("custom_scale", START + ['tap ARP', 'turn K1 3', 'wait 200', 'expect keysmode 3', 'expect scale 0', 'expect cmask 1451', 'tapkey 13', 'wait 100', 'expect scale 9', 'expect cmask 1455', 'shot play_scale.png', 'tapkey 11', 'wait 100', 'expect cmask 1455', 'shot root_msg.png', 'leds', 'tapkey 13', 'tapkey 12', 'tapkey 14', 'tapkey 16', 'tapkey 18', 'tapkey 19', 'wait 100', 'expect cmask 1281', 'tapkey 21', 'wait 100', 'expect cmask 1281', 'shot min3.png', 'tap HOME', 'wait 300', 'shot song_custom.png', 'turn ALGO -9', 'wait 200', 'expect scale 0', 'turn ALGO 12', 'wait 200', 'expect scale 9', 'expect cmask 1281', 'tap SAVE', 'wait 300', 'reboot', 'wait 300', 'tap HOME', 'wait 600', 'expect scale 9', 'expect cmask 1281', 'expect migrate_v1 1', 'press SAVE', 'wait 1700', 'release SAVE', 'wait 200', 'expect scale 0', 'expect cmask 1451'], prelude=False)
-finding("Skala", "FAIL" not in log, "Custom-Skala per Tasten: schalten, Grundton bleibt, mind. 3 Toene, Custom ueber ALGORITHM, Speichern, alter Stand, Rezept",
+d, log = run("custom_scale", START + ['tap ARP', 'turn K1 3', 'wait 200', 'expect keysmode 3', 'expect scale 0', 'expect cmask 1451', 'tapkey 13', 'wait 100', 'expect scale 9', 'expect cmask 1455', 'shot play_scale.png', 'tapkey 11', 'wait 100', 'expect cmask 1455', 'shot root_msg.png', 'leds', 'tapkey 13', 'tapkey 12', 'tapkey 14', 'tapkey 16', 'tapkey 18', 'tapkey 19', 'wait 100', 'expect cmask 1281', 'tapkey 21', 'wait 100', 'expect cmask 1281', 'shot min3.png', 'tap HOME', 'wait 300', 'shot song_custom.png', 'turn ALGO 1', 'wait 200', 'expect prog 1', 'expect scale 9', 'expect cmask 1281', 'turn ALGO -1', 'wait 200', 'expect prog 0', 'tap SAVE', 'wait 300', 'reboot', 'wait 300', 'tap HOME', 'wait 600', 'expect scale 9', 'expect cmask 1281', 'expect migrate_v1 1', 'expect migrate_v2 1', 'press SAVE', 'wait 1700', 'release SAVE', 'wait 200', 'expect scale 0', 'expect cmask 1451'], prelude=False)
+finding("Skala", "FAIL" not in log, "Custom-Skala per Tasten: schalten, Grundton bleibt, mind. 3 Toene, ALGORITHM laesst die Skala, Speichern, alter Stand, Rezept",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
 finding("Skala", "white ++++++#++++++#++" in log, "Skala-Modus: Grundton hell, Skalentoene mittel, uebrige dunkel", log[log.find("leds:"):][:80] if "leds:" in log else "keine Lichter")
+# ALGORITHM: Akkordfolge. Im Stopp sofort; im Spiel vorgemerkt, auf der Eins, derselbe Song (Seed bleibt); rundum bis Auto
+d, log = run("prog", START + ["turn ALGO 1", "wait 300", "expect prog 1", "shot prog_stop.png", "tap PLAY", "wait 4000", "turn ALGO 1", "wait 300",
+                              "expect pending 1", "expect prog 1", "wait 4500", "expect pending 0", "expect prog 2", "shot prog_play.png",
+                              "tap PLAY", "wait 7000", "turn ALGO -1", "wait 200", "turn ALGO -1", "wait 200", "turn ALGO -1", "wait 300", "expect prog 8",
+                              "turn ALGO 1", "wait 300", "expect prog 0"], prelude=False)
+finding("Bedienung", "FAIL" not in log, "ALGORITHM waehlt die Akkordfolge (Stopp sofort, Spiel vorgemerkt, rundum Auto .. 8)",
+        "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 d, log = run("war_off", START + ["turn PRESET 1 120"] * 6 + ["wait 300", "expect style 7", "turn PRESET 1 120", "wait 300", "expect style 0",
                                   "turn PRESET -1 120", "wait 300", "turn PRESET -1 120", "wait 300", "expect style 5"], prelude=False)
 finding("Bedienung", "FAIL" not in log, "War abgeschaltet: PRESET springt von Ortho zu Nachtwache und zurueck", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
@@ -379,7 +386,7 @@ shots = ["wait 3000", "shot song.png", "tap HOME", "shot album.png", "tap HOME",
          "tap ENV", "shot gtr.png", "tap ENV", "shot gtr2.png", "tap ARP", "shot play.png", "tap ARP", "shot rec.png", "tap LFO", "shot bass.png",
          "tap ARP", "turn K1 2", "shot arr.png", "turn K1 -2", "tap SEQ", "shot drum.png", "tap SEQ", "shot drum2.png", "tap SEL", "shot room.png", "tap GLO", "shot setup.png", "tap GLO",
          "shot setup2.png", "tap GLO", "shot guide.png", "tap FX", "shot fx.png", "tap FX", "press HOME", "turn SELECT 3", "release HOME",
-         "shot tempo.png", "turn ALGO 1", "shot scale.png", "wait 2000"]
+         "shot tempo.png", "turn ALGO 1", "shot prog.png", "wait 2000"]
 d, log = run("screens", shots)
 
 json.dump(FINDINGS, open(os.path.join(OUT, "findings.json"), "w"), ensure_ascii=False, indent=1)
