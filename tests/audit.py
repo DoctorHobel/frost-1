@@ -349,6 +349,10 @@ finding("Skala", "FAIL" not in log, "Custom-Skala per Tasten: schalten, Grundton
 finding("Skala", "white ++++++#++++++#++" in log, "Skala-Modus: Grundton hell, Skalentoene mittel, uebrige dunkel", log[log.find("leds:"):][:80] if "leds:" in log else "keine Lichter")
 d, log = run("edit_new", ["wait 9000", "expect part 1", "press EDIT", "wait 1150", "release EDIT", "wait 30", "expect pending 0", "expect part 0"])
 finding("Bedienung", "FAIL" not in log, "EDIT gehalten: neuer Song sofort (nicht vorgemerkt)", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
+# D4: der Rekorder schreibt nicht mitten im Spiel in den Flash, sondern erst 3 s danach (oder im Stopp)
+d, log = run("rec_deferred", ["wait 6000", "expect store_writes 0", "tap ARP", "tap REC", "key 11 down", "wait 6500", "expect own0 4",
+                              "expect store_writes 0", "key 11 up", "wait 3000", "expect store_writes 1"])
+finding("Rekorder", "FAIL" not in log, "Rekorder: speichert nicht sofort im Spiel, sondern 3 s spaeter", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 d, log = run("persist", ["wait 3000", "turn PRESET 2 150", "wait 4500", "spin K1 5", "tap SAVE", "wait 500", "reboot", "wait 2000",
                          "expect style 2", "expect dirty 0"])
 finding("Speichern", "FAIL" not in log, "SAVE + Neustart: Stil bleibt", "ok" if "FAIL" not in log else log[-200:])

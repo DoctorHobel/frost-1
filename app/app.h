@@ -11,6 +11,7 @@
 #define APP_SPLASH_RGB RGB(220, 228, 240)
 #define APP_BLOCK 256u                   /* Frames je Audioblock: 5,8 ms bei 44,1 kHz */
 #define APP_CANVAS_PX (240u * 96u)       /* die Zeichenfläche: Bänder zu 96 Zeilen */
+#define FM1B_ERASE_SLICED 1              /* Speichern löscht den Flash in Fenstern von 1 ms: der Ton läuft weiter */
 #ifdef APP_VERSION
 #define FR_VERSION APP_VERSION
 #else

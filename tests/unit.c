@@ -2,6 +2,8 @@
 /* FROST-1: Einzeltests der Engine, die im dichten Mix schwer messbar sind (Tonhöhe, Noten der Effekte).
  *   cc -O2 -DEN_HOST -Iapp/dsp -Ibase/include -o unit tests/unit.c -lm && ./unit */
 #include <string.h>
+#include <time.h>
+#include <stdlib.h>
 #include "../app/dsp/frost.c"
 #include <stdio.h>
 static int fails;
@@ -21,7 +23,7 @@ static float pitch_of(float mul)
     return 44100.0f / (float)best;
 }
 /* ------------------------------------------------------------ Musiktheorie je Stil */
-static void style_set(int st) { int16_t q[P_NPARAMS]; int i; en_style_recipe(st, q); for (i = 0; i < P_NPARAMS; i++) par[i] = q[i]; }
+static void style_set(int st) { int16_t q[P_NPARAMS]; int i; en_style_recipe(st, q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]); }
 static int quality(int r) { return en_chord_quality(r); }   /* 0 Moll, 1 Dur, 2 vermindert */
 static void theory_tests(void)
 {
@@ -202,6 +204,55 @@ static void theory_tests(void)
             check(nparts == np && parts[1].type == typ0 && parts[1].bars == b0, "Custom: die Songform bleibt (kein neuer Song)");
             playing = 0;
         }
+    }
+    /* D1: die Uhr über 15 Minuten (Reise aus, Bann, 60 und 260 BPM): 16tel je Minute genau */
+    {
+        static const int TEMPI[3] = {190, 60, 260};
+        int ti, mode;
+        for (mode = 0; mode < 2; mode++)
+            for (ti = 0; ti < 3; ti++) {
+                int m, worst = 0, ok = 1;
+                long smp, total = 0;
+                style_set(ST_RAW); par[P_JOURNEY] = 0; par[P_TEMPO] = (int16_t)TEMPI[ti];
+                song_start(99u); playing = 1; bann = mode;
+                for (m = 0; m < 15; m++) {
+                    uint32_t s0 = en_st.steps;
+                    for (smp = 0; smp < 60L * 44100L; smp++) clock_tick(steps_per_sample());
+                    int got = (int)(en_st.steps - s0), want = TEMPI[ti] * 4, d = got > want ? got - want : want - got;
+                    if (d > worst) worst = d;
+                    if (d > 1) ok = 0;                        /* je Minute höchstens ein 16tel (die Grenze der Minute) */
+                    total += got;
+                }
+                if (labs(total - 15L * TEMPI[ti] * 4) * 1000 > 15L * TEMPI[ti] * 4) ok = 0;   /* insgesamt unter 0,1 % */
+                snprintf(t, sizeof t, "Uhr: 15 min bei %d BPM%s, 16tel je Minute genau (groesste Abweichung %d je Minute)", TEMPI[ti],
+                         mode ? " mit Bann" : ", Reise aus", worst);
+                check(ok, t);
+                playing = 0; bann = 0;
+            }
+    }
+    /* D3: Denormal-Zahlen: nach dem Ausklingen nicht langsamer als beim Spielen */
+    {
+        static int32_t buf[512];
+        clock_t c0, c1;
+        double t_play, t_late;
+        int j;
+        style_set(ST_NIGHT); song_start(4711u); playing = 1;
+        for (j = 0; j < 100; j++) en_render(buf, 256, 4096);
+        c0 = clock(); for (j = 0; j < 400; j++) en_render(buf, 256, 4096); c1 = clock();
+        t_play = (double)(c1 - c0);
+        en_play(0); en_play(0);                               /* sofort aus: alles klingt aus */
+        for (j = 0; j < 5200; j++) en_render(buf, 256, 4096);     /* 30 s */
+        en_play(1);
+        for (j = 0; j < 40; j++) en_render(buf, 256, 4096);
+        en_play(0); en_play(0);
+        int16_t keep = par_ui[P_REV];
+        en_set(P_REV, 100);                                   /* der Hall klingt am längsten nach */
+        c0 = clock(); for (j = 0; j < 400; j++) en_render(buf, 256, 4096); c1 = clock();
+        t_late = (double)(c1 - c0);
+        en_set(P_REV, keep);
+        snprintf(t, sizeof t, "Denormals: Ausklingen %.0f%% der Spielzeit (hoechstens 200%%)", 100.0 * t_late / (t_play > 0 ? t_play : 1));
+        check(t_late <= 2.0 * t_play + 1, t);
+        playing = 0;
     }
     /* jeder Stil klingt ohne NaN */
     for (st = 0; st < EN_NSTYLES; st++) {

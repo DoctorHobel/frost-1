@@ -123,6 +123,8 @@ static struct {
     uint32_t pend_t;                         /* zuletzt gewählt (nach 1,5 s Ruhe wird scharf geschaltet) */
     int pend_armed;
     int pic_from;                            /* aus welcher Seite der Mood-Screen kam (FX: die Tasten bleiben Effekte) */
+    uint32_t riffs_save_t;                   /* ein neues Riff wartet aufs Speichern (0: keins) */
+    uint32_t cpu_peak, cpu_now, cpu_t;       /* Rechenlast: jetzt, Spitze seit dem Start */
     uint16_t sw_seen, sw_total;              /* Wechsel der Engine, die die Oberfläche schon kennt; 16tel beim Scharfschalten */
 } ui;
 
@@ -465,6 +467,19 @@ static void splash_draw(void)
     sc_gain = 256;
 }
 
+/* der Songtitel: aus Seed und Stil des Songs, hier gemacht (die Engine schreibt ihn nicht, kein halber Titel) */
+static const char *song_title(void)
+{
+    static char t[32];
+    static uint32_t seed = 0xFFFFFFFFu;
+    static int st = -1;
+    if (en_st.seed != seed || en_st.song_style != st) {
+        seed = en_st.seed; st = en_st.song_style;
+        en_title(seed, st, t, sizeof t);
+    }
+    return t;
+}
+
 /* ================================================================== der vorgemerkte Wechsel */
 /* PRESETS (Stil), ALGORITHM (Skala) und ein neuer Song (EDIT halten, Arrangeur) während der Wiedergabe: erst vormerken,
  * nach 1,5 s ohne weiteres Drehen scharf schalten, die Engine wechselt am Wechselpunkt (Setup 2: Wechsel) auf der Eins. */
@@ -537,7 +552,7 @@ static void draw_header(void)
         cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
     } else {
         int x = cv_text(6, 6, &FONT_B, EN_STYLE_SHORT[proj.par[P_STYLE] % EN_NSTYLES], C_HI);
-        const char *ti = (const char *)en_st.title;
+        const char *ti = song_title();
         int maxw = 160 - x, i;
         for (i = 0; i < 39 && ti[i]; i++) t[i] = ti[i];
         t[i] = 0;
@@ -629,7 +644,7 @@ static void draw_song(void)
 {
     int i, x;
     char t[16];
-    if (logo_seed != en_st.seed) logo_make((const char *)en_st.title, en_st.seed);
+    if (logo_seed != en_st.seed) logo_make(song_title(), en_st.seed);
     cv_begin(240, 96, C_BLACK);
     logo_draw(0, RGB(232, 236, 242));
     if (proj.par[P_SCALE] == SC_CUSTOM) {                   /* Custom: die Töne der Skala unter dem Logo */
@@ -706,7 +721,7 @@ static void draw_album(void)
     {
         fav_t *f = &riffs_store.fav[ui.fav_slot];
         cv_text(6, 2, &FONT_XS, "Jetzt:", C_GRAY);
-        cv_text(46, 2, &FONT_XS, (const char *)en_st.title, C_WHITE);
+        cv_text(46, 2, &FONT_XS, song_title(), C_WHITE);
         cv_text(6, 18, &FONT_XS, "SAVE: Song hier merken", C_GRAY);
         cv_text(6, 32, &FONT_XS, f->used ? "EDIT: diesen Song laden" : "EDIT: (Fach leer)", f->used ? C_GRAY : C_DIM);
     }
@@ -818,6 +833,12 @@ static void draw_page(void)
     }
     case V_ROOM: case V_SETUP: case V_SETUP2: case V_ALBUM: default: {
         int k;
+        if (ui.view == V_SETUP || ui.view == V_SETUP2) {   /* die Rechenlast: jetzt, Spitze seit dem Start, Aussetzer */
+            char c[48], n[12];
+            c[0] = 0; t_cat(c, "CPU "); t_int(n, (int)ui.cpu_now); t_cat(c, n); t_cat(c, "% MAX ");
+            t_int(n, (int)ui.cpu_peak); t_cat(c, n); t_cat(c, "% AUSSETZER "); t_int(n, (int)plat_xruns()); t_cat(c, n);
+            cv_text(234 - text_w(&FONT_XS, c), 5, &FONT_XS, c, ui.cpu_peak > 90 || plat_xruns() ? RGB(240, 90, 80) : C_GRAY);
+        }
         for (k = 0; k < 4; k++) {
             int p = PAGE_PAR[ui.view][k], lo, hi, v;
             if (p == UP_NONE) continue;
@@ -1064,7 +1085,7 @@ static void input(void)
                 if (ui.view == V_ALBUM) {
                     fav_t *f = &riffs_store.fav[ui.fav_slot];
                     f->seed = en_st.seed; f->style = (uint8_t)proj.par[P_STYLE]; f->used = 1;
-                    ui_say("GEMERKT", (const char *)en_st.title);
+                    ui_say("GEMERKT", song_title());
                     ui.riffs_dirty = 1;
                 }
                 int a = project_save(), b = riffs_save();
@@ -1226,8 +1247,18 @@ void ui_frame(void)
         else {
             t_int(t, en_own_new);
             en_own_new = 0;
-            riffs_save();
+            ui.riffs_save_t = now ? now : 1;                 /* in den Flash erst in einer Pause (oder 3 s danach) */
             ui_say("RIFF GESPEICHERT", t);
+        }
+    }
+    if (ui.riffs_save_t && (!en_st.playing || (int32_t)(now - ui.riffs_save_t) >= 3000)) { ui.riffs_save_t = 0; riffs_save(); }
+    /* Rechenlast (für die Messung am Gerät: Setup) */
+    {
+        uint32_t c = plat_cpu_pct();
+        if (c > ui.cpu_peak) ui.cpu_peak = c;
+        if ((int32_t)(now - ui.cpu_t) >= 500) {
+            ui.cpu_t = now; ui.cpu_now = c;
+            if (ui.view == V_SETUP || ui.view == V_SETUP2) ui.redraw = 1;
         }
     }
     /* der vorgemerkte Wechsel: nach 1,5 s Ruhe scharf, nach dem Wechsel die Werte übernehmen */

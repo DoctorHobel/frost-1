@@ -148,6 +148,7 @@ typedef struct {
     uint8_t vox_on, choir_on;                  /* eine Stimme / der Chor klingt (Tests) */
     uint8_t blen, meter;                       /* 16tel im Takt, Taktart (0 4/4, 1 3/4, 2 6/8, 3 7/8) */
     uint8_t sw_armed;                          /* ein Wechsel ist vorgemerkt */
+    uint8_t song_style;                        /* der Stil des Songs (der Titel: en_title aus seed und song_style) */
     uint16_t sw_left;                          /* 16tel bis zum Wechsel */
     uint16_t sw_count;                         /* Wechsel seit dem Start (die Oberfläche übernimmt die Werte) */
 } en_state_t;

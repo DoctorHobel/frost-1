@@ -3,6 +3,7 @@
 /* FROST-1: die Engine (frost.h). Eine Übersetzungseinheit, -O2. */
 #include "frost.h"
 #include "fastmath.h"
+#include <stddef.h>
 
 #if defined EN_HOST || defined PLAT_HOST
 #define EN_POOL
@@ -32,7 +33,8 @@ static const uint16_t SCALE_MASK[EN_NSCALES] = {
     0xAD5,   /* 0 2 4 6 7 9 11 (Blackgaze, schwebend) */
     0x5AB,   /* Custom: (Platzhalter, die Maske ist P_CMASK) */
 };
-static volatile int16_t par[P_NPARAMS];
+static volatile int16_t par_ui[P_NPARAMS];   /* was die Oberfläche setzt (en_set) */
+static int16_t par[P_NPARAMS];                /* die Kopie der Engine: am Blockanfang aus par_ui (ein Block, ein Satz) */
 uint16_t en_scale_mask(int sc)
 {
     sc = (int)((unsigned)sc % EN_NSCALES);
@@ -171,8 +173,9 @@ volatile en_state_t en_st;
 en_riff_t en_own[EN_NOWN];
 volatile uint8_t en_own_new;
 
-enum { C_PLAY = 1, C_NEW, C_NEXT, C_PREQ, C_BANN, C_KEY, C_KEYSOFF, C_FX, C_FXOFF, C_REC, C_OUT, C_PANIC, C_SWITCH, C_SWCANCEL };
-#define NCMD 64u
+enum { C_PLAY = 1, C_NEW, C_NEXT, C_PREQ, C_BANN, C_KEY, C_KEYSOFF, C_FX, C_FXOFF, C_REC, C_OUT, C_PANIC, C_SWITCH, C_SWCANCEL,
+       C_STAGE };
+#define NCMD 128u
 static volatile uint32_t cmd_ring[NCMD];
 static volatile uint32_t cmd_w, cmd_r;
 static volatile uint32_t new_seed;
@@ -189,9 +192,10 @@ void en_set(int p, int v)
     if (p < 0 || p >= P_NPARAMS) return;
     if (v < PARAMS[p].lo) v = PARAMS[p].lo;
     if (v > PARAMS[p].hi) v = PARAMS[p].hi;
-    par[p] = (int16_t)v;
+    par_ui[p] = (int16_t)v;
+    par[p] = (int16_t)v;                          /* (vor dem ersten Block und für die Einzeltests sofort) */
 }
-int en_get(int p) { return p >= 0 && p < P_NPARAMS ? par[p] : 0; }
+int en_get(int p) { return p >= 0 && p < P_NPARAMS ? par_ui[p] : 0; }
 void en_play(int on) { post(C_PLAY, (uint32_t)on, 0); }
 void en_new_song(uint32_t seed) { new_seed = seed; post(C_NEW, 0, 0); }
 void en_next_part(void) { post(C_NEXT, 0, 0); }
@@ -203,8 +207,8 @@ void en_fx(int i, int on) { post(C_FX, (uint32_t)i, (uint32_t)on); }
 void en_fx_off(void) { post(C_FXOFF, 0, 0); }
 void en_rec(int on) { post(C_REC, (uint32_t)on, 0); }
 void en_out(int hp) { post(C_OUT, (uint32_t)hp, 0); }
-static volatile int16_t par_stage[P_NPARAMS];
-static volatile uint32_t stage_mask[(P_NPARAMS + 31) / 32];
+static int16_t par_stage[P_NPARAMS];             /* nur die Engine schreibt sie (C_STAGE): kein Wettlauf */
+static uint32_t stage_mask[(P_NPARAMS + 31) / 32];
 static int sw_armed;
 static void do_switch(void);
 void en_stage(int p, int v)
@@ -212,15 +216,15 @@ void en_stage(int p, int v)
     if (p < 0 || p >= P_NPARAMS) return;
     if (v < PARAMS[p].lo) v = PARAMS[p].lo;
     if (v > PARAMS[p].hi) v = PARAMS[p].hi;
-    par_stage[p] = (int16_t)v;
-    stage_mask[p >> 5] |= 1u << (p & 31);
+    post(C_STAGE, (uint32_t)(uint16_t)(int16_t)v, (uint32_t)p);
 }
 void en_switch(void) { post(C_SWITCH, 0, 0); }
 void en_switch_cancel(void) { post(C_SWCANCEL, 0, 0); }
 void en_panic(void) { post(C_PANIC, 0, 0); }
 
 static int cpu_pct;
-static float pos_beats;                  /* Viertel seit Songbeginn (vorab: die Stimmen brauchen ihn) */
+static int step_abs = -1;                /* 16tel seit Songbeginn (ganz) */
+static float step_phase;                 /* der Bruchteil im 16tel, 0..1 (die Uhr: ganz plus Bruchteil, nie ungenau) */
 void en_cpu(int pct) { cpu_pct = pct; }
 
 /* ================================================================== Zufall, Mathe */
@@ -285,24 +289,30 @@ static void ks_note(ks_t *s, float midi, float cents)
     if (s->base < 6.0f) s->base = 6.0f;
     if (s->base > KSN / 2 - 8) s->base = KSN / 2 - 8;
 }
+#define NTAB 4096
+static float noise_tab[NTAB] EN_POOL;     /* Rauschen für die Anschläge (einmal gewürfelt, Start zufällig) */
 static void ks_pick(ks_t *s, float amp, float keep, float pickbright, float bend)
 {
-    int L = (int)s->base, p = L / 7 + 1, i;
-    float lp = 0.0f, e = 0.0f, prev[64];
+    int L = (int)s->base, p = L / 7 + 1, i, j = 0;
+    float lp = 0.0f, prev[64];
     int np = p < 64 ? p : 64;
+    static int ready;
+    if (!ready) { for (i = 0; i < NTAB; i++) noise_tab[i] = fnoise(); ready = 1; }
+    unsigned nt = xr(&rng) & (NTAB - 1), nc = xr(&rng) & (NTAB - 1);
     /* der Burst wird direkt in die nächste Periode gelegt; das Plektrum-Kammfilter über einen kleinen Rückblick */
     for (i = 0; i < np; i++) prev[i] = 0.0f;
     float g = amp * 0.62f;
     for (i = 0; i < L; i++) {
-        lp += pickbright * (fnoise() - lp);
-        float v = lp - prev[i % np];
-        prev[i % np] = lp;
-        float click = i < 20 ? fnoise() * amp * 0.5f * (1.0f - (float)i * 0.05f) : 0.0f;
+        lp += pickbright * (noise_tab[nt] - lp);
+        nt = (nt + 1) & (NTAB - 1);
+        float v = lp - prev[j];
+        prev[j] = lp;
+        if (++j >= np) j = 0;
+        float click = 0.0f;
+        if (i < 20) { click = noise_tab[nc] * amp * 0.5f * (1.0f - (float)i * 0.05f); nc = (nc + 1) & (NTAB - 1); }
         int idx = (s->w - L + i) & (KSN - 1);
         s->buf[idx] = s->buf[idx] * keep + g * v * 2.2f + click;
-        e += v * v;
     }
-    (void)e;
     s->bend = bend;
 }
 static inline float ks_tick(ks_t *s)
@@ -319,7 +329,7 @@ static inline float ks_tick(ks_t *s)
     s->lp += s->bright * (y - s->lp);
     float ap = s->apa * s->lp + s->apx - s->apa * s->apy;
     s->apx = s->lp; s->apy = ap;
-    s->buf[s->w] = ap * s->loss;
+    s->buf[s->w] = fm_flush(ap * s->loss);           /* (nie Denormal-Zahlen im Puffer) */
     s->w = (s->w + 1) & (KSN - 1);
     return y;
 }
@@ -330,9 +340,13 @@ typedef struct {
     int nstr;
     int8_t cur[3];
     float cents, jit, off;              /* Verstimmung, Timing-Streuung und Versatz (Samples) */
-    int32_t next_pick;                  /* Sample-Zähler des nächsten Anschlags; -1 keiner */
-    bq_t hp_in, tight, mid_in, is1lp, is1hp, is2lp, dc1, dc2;
+    int32_t next_pick;                  /* der letzte Anschlagindex (ab pick_base); -1 keiner */
+    int32_t pick_base;                  /* der Teilbeginn (16tel), auf den sich next_pick bezieht */
+    bq_t tight, mid_in, is1lp, is1hp, is2lp;              /* (die Filter hintereinander: flush_states geht sie durch) */
     bq_t c_hp, c_lo, c_sc, c_pk, c_pk2, c_lp1, c_lp2, c_n;
+    int sleep;                          /* still: wird nicht gerechnet, bis ein Anschlag oder Feedback kommt */
+    float peak;                         /* Spitze des Ausgangs in diesem Block */
+    float sag_k; int sag_n;             /* Sag: g3 / (1 + 0,9 env), alle 16 Samples neu */
     float pv1, pv2, env, art, mute_lp;
     float g1, g2, g3, bias0;
     float fb_in;                        /* Feedback / Pick-Slide in den Verstärker */
@@ -344,14 +358,11 @@ static int tone_char = -1, tone_gain = -1;
 static void gtr_tone(gtr_t *g, int ch, int gain, int lead)
 {
     float c = (float)ch * 0.01f, gn = (float)gain * 0.01f;
-    bq_set(&g->hp_in, HP, 60.0f, 0.7f, 0);
     bq_set(&g->tight, HP, 700.0f - 480.0f * c, 0.6f, 0);
     bq_set(&g->mid_in, PK, 1000.0f, 0.7f, 6.0f - 2.0f * c);
     bq_set(&g->is1lp, LP, 6500.0f, 0.7f, 0);
     bq_set(&g->is1hp, HP, 140.0f, 0.7f, 0);
     bq_set(&g->is2lp, LP, 7500.0f, 0.7f, 0);
-    bq_set(&g->dc1, HP, 30.0f, 0.7f, 0);
-    bq_set(&g->dc2, HP, 30.0f, 0.7f, 0);
     bq_set(&g->c_hp, HP, 150.0f - 80.0f * c, 1.0f, 0);
     bq_set(&g->c_lo, PK, 115.0f, 1.2f, -2.0f + 7.0f * c);
     bq_set(&g->c_sc, PK, 420.0f, 0.8f, 1.0f - 8.0f * c);
@@ -371,7 +382,6 @@ static inline float gtr_tick(gtr_t *g, float mute)
     int i;
     for (i = 0; i < g->nstr; i++) x += ks_tick(&g->str[i]);
     x += g->fb_in;
-    x = bq(&g->hp_in, x);
     g->mute_lp += (0.15f + 0.85f * (1.0f - mute)) * (x - g->mute_lp);     /* Palm Mute: dumpfer vor dem Amp */
     x = bq(&g->tight, g->mute_lp) * 0.5f;
     x = bq(&g->mid_in, x);
@@ -380,14 +390,30 @@ static inline float gtr_tick(gtr_t *g, float mute)
     x = bq(&g->is1hp, bq(&g->is1lp, x));
     xm = 0.5f * (g->pv2 + x); g->pv2 = x;
     x = 0.5f * (ftanh(g->g2 * xm) + ftanh(g->g2 * x));
-    x = bq(&g->dc1, bq(&g->is2lp, x));
+    x = bq(&g->is2lp, x);
     g->env += 0.0005f * (fm_fabsf(x) - g->env);
-    x = ftanh(x * g->g3 / (1.0f + 0.9f * g->env));
-    x = bq(&g->dc2, x);
+    if ((++g->sag_n & 15) == 1) g->sag_k = g->g3 / (1.0f + 0.9f * g->env);
+    x = ftanh(x * g->sag_k);
     x = bq(&g->c_hp, x); x = bq(&g->c_lo, x); x = bq(&g->c_sc, x); x = bq(&g->c_pk, x);
     x = bq(&g->c_pk2, x); x = bq(&g->c_lp1, x); x = bq(&g->c_lp2, x); x = bq(&g->c_n, x);
     g->art += (1.0f - g->art) * 0.0045f;
-    return x * g->art * g->makeup;
+    x *= g->art * g->makeup;
+    { float ax = fm_fabsf(x); if (ax > g->peak) g->peak = ax; }
+    return x;
+}
+static void bq_zero(bq_t *f, int n) { for (; n > 0; n--, f++) f->z1 = f->z2 = 0.0f; }
+#define GTR_NBQ ((int)((offsetof(gtr_t, c_n) - offsetof(gtr_t, tight)) / sizeof(bq_t)) + 1)
+static void gtr_sleep(gtr_t *g)          /* schlafen legen: alles auf null, damit das Aufwachen sauber ist */
+{
+    int k, j;
+    g->sleep = 1;
+    bq_zero(&g->tight, GTR_NBQ);
+    g->pv1 = g->pv2 = g->mute_lp = g->env = 0.0f;
+    for (k = 0; k < g->nstr; k++) {
+        ks_t *s = &g->str[k];
+        s->lp = s->apx = s->apy = 0.0f;
+        for (j = 0; j < KSN; j++) s->buf[j] = 0.0f;
+    }
 }
 
 /* ================================================================== Drums */
@@ -406,9 +432,16 @@ static void kick_trig(float v)
     kick.fenv = 1.0f; kick.amp = v; kick.click = v * (float)par[P_KCLICK] * 0.02f;
     kick.dec = tc((float)par[P_KDEC] * 0.001f);
 }
+static float kick_tune;                  /* (aus par, einmal je Block) */
+static int kick_idle;
 static inline float kick_tick(void)
 {
-    float f = (float)par[P_KTUNE] + 95.0f * kick.fenv;
+    if (kick.amp < 1e-5f && kick.click <= 1e-4f) {      /* ausgeklungen: nichts zu rechnen */
+        if (!kick_idle) { kick_idle = 1; bq_clear(&kick.hpo); bq_clear(&kick.chp); }
+        return 0.0f;
+    }
+    kick_idle = 0;
+    float f = kick_tune + 95.0f * kick.fenv;
     kick.fenv *= 0.9965f;
     kick.ph += f * (1.0f / SR); if (kick.ph >= 1.0f) kick.ph -= 1.0f;
     float y = sin_t(kick.ph) * kick.amp;
@@ -580,7 +613,7 @@ static inline float vox_tick(void)
     float y = bq(&vox.f[0], src) + 0.8f * bq(&vox.f[1], src) + 0.5f * bq(&vox.f[2], src);
     y = ftanh(y * (vox.kind == FX_WHISPER ? 4.0f : 5.0f));
     if (vox.kind == FX_WHISPER) {                     /* Silben: Rauschen im Achtelrhythmus, Vokal je Silbe neu */
-        float ph8 = pos_beats * 2.0f; ph8 -= fm_floorf(ph8);
+        float ph8 = ((float)(step_abs & 1) + step_phase) * 0.5f;
         y *= ph8 < 0.6f ? 1.0f : 0.15f;
         if (ph8 < 0.01f && (vox.cnt & 1)) vox_vowel((int)(frand() * 4.99f), 0);
     }
@@ -615,6 +648,8 @@ typedef struct { float *b; int n, i; } ap_t;
 static comb_t cL[4], cR[4];
 static ap_t aL[2], aR[2];
 static float rev_fb = 0.84f, rev_damp = 0.35f;
+static int rev_sleep;
+static float rev_peak;
 static void rev_init(void)
 {
     static const int cn[4] = {1116, 1188, 1277, 1356}, an[2] = {556, 441};
@@ -1146,7 +1181,7 @@ static void compose(uint32_t seed)
     own_pick(R_A);
     own_pick(R_C);
     style_sound(st);
-    en_title(seed, st, (char *)en_st.title, sizeof en_st.title);
+    en_st.song_style = (uint8_t)st;               /* (den Titel macht die Oberfläche: en_title aus Seed und Stil) */
 }
 
 /* ================================================================== Titel */
@@ -1184,12 +1219,10 @@ void en_title(uint32_t seed, int style, char *b, int n)
 }
 
 /* ================================================================== Sequenzer */
-static float pos_beats;                  /* Viertel seit Songbeginn */
 static int bar_i, part_i, step_i;        /* Takt im Teil, Teil, 16tel im Takt */
 static int blen_now = 16;                /* 16tel im Takt jetzt (Taktart des Riffs) */
 static int arp_last[3] = {-1, -1, -1}, bell_last = -1, bell_lead;
 static float choir_auto;                 /* Chor von selbst (Symph, Nachtwache, Atmo) */
-static int step_abs = -1;                /* 16tel seit Songbeginn (für Ereignisse) */
 static uint32_t seed_now = 666u;
 static int playing, bann, part_req = -1, next_req;
 static int stop_pending;                 /* STOP: der Takt wird zu Ende gespielt, auf der Eins der Schluss */
@@ -1211,6 +1244,7 @@ static en_riff_t rec_buf;
 static uint32_t fx_on;
 static float fx_t[EN_NFX];               /* Sekunden seit dem Start des Effekts */
 static int fb_note = 64;
+static float fb_hz = 330.0f;             /* mtof(fb_note), beim Auslösen bestimmt */
 static float fb_ph, fb_amp;
 static float slide_env, slide_d;
 static float slide_buf[512]; static int slide_w;
@@ -1272,6 +1306,8 @@ static int feel_now(void)
     if (fx_on & 1u << FX_STOP) f = FE_NONE;
     return f;
 }
+static float rate_now = 1.0f;            /* trem_rate und part_ring, einmal je 16tel bestimmt */
+static int ring_now;
 static float trem_rate(void)             /* Anschläge je 16tel */
 {
     static const float R[4] = {0.5f, 1.0f, 1.5f, 2.0f};
@@ -1347,6 +1383,7 @@ static void key_voicing(int8_t out[3])
 static void pick_gtr(int which, int8_t notes[3], int ring, int pick_n)
 {
     gtr_t *g = &gtr[which];
+    g->sleep = 0;
     int k;
     float mute = (fx_on & 1u << FX_MUTE) ? 1.0f : 0.0f;
     g->art = ring ? 0.3f : 0.38f + 0.1f * frand();
@@ -1426,7 +1463,7 @@ static void song_start(uint32_t seed)
 {
     seed_now = seed ? seed : (xr(&rng) | 1u);
     compose(seed_now);
-    part_i = 0; bar_i = 0; step_i = 0; step_abs = -1; pos_beats = 0.0f; part_start = 0;
+    part_i = 0; bar_i = 0; step_i = 0; step_abs = -1; step_phase = 0.0f; part_start = 0;
     blen_now = riff_blen(cur_riff());
     song_no++;
     en_st.seed = seed_now; en_st.song_no = song_no;
@@ -1435,7 +1472,8 @@ static void song_start(uint32_t seed)
     for (i = 0; i < nparts; i++) {
         en_st.part_type[i] = parts[i].type; en_st.part_bars[i] = parts[i].bars; en_st.part_feel[i] = parts[i].feel;
     }
-    for (i = 0; i < 3; i++) { gtr[i].next_pick = -1; arp_last[i] = -1; }
+    for (i = 0; i < 3; i++) { gtr[i].next_pick = -1; gtr[i].pick_base = 0; arp_last[i] = -1; }
+    rate_now = trem_rate(); ring_now = part_ring();
     bell_last = -1;
     keys_pick_idx = -1;
 }
@@ -1498,7 +1536,7 @@ static void fx_set(int i, int on)
         fx_on |= 1u << i; fx_t[i] = 0.0f;
         int lo = low_root();
         switch (i) {
-        case FX_FEEDBACK: fb_note = (gtr[0].cur[0] >= 0 ? gtr[0].cur[0] : lo) + 31; break;
+        case FX_FEEDBACK: fb_note = (gtr[0].cur[0] >= 0 ? gtr[0].cur[0] : lo) + 31; fb_hz = mtof((float)fb_note); break;
         case FX_SLIDE: slide_env = 1.0f; slide_d = 40.0f; break;
         case FX_TAPESTOP: tape_rate = 1.0f; tape_rp = (float)ring_w; break;
         case FX_STUTTER: {
@@ -1508,7 +1546,7 @@ static void fx_set(int i, int on)
         }
         case FX_REVERSE: {
             float sp16 = 1.0f / steps_per_sample();                    /* Samples je 16tel */
-            float frac = pos_beats * 4.0f - (float)step_abs;
+            float frac = step_phase;
             float left = ((float)(blen_now - step_i) - frac) * sp16;   /* bis zur nächsten Eins */
             if (left < 0.25f * SR) left += (float)blen_now * sp16;
             rev_wait = 0;
@@ -1522,7 +1560,7 @@ static void fx_set(int i, int on)
         case FX_WHISPER: vox_start(FX_WHISPER, (float)(lo + 24)); break;
         case FX_CHOIR: choir.tgt = 1.0f; break;
         case FX_BELL: bell_lead = 0; bell_trig((float)(lo + 24)); break;
-        case FX_STOP: crash.env = 0.0f; fb_note = (gtr[0].cur[0] >= 0 ? gtr[0].cur[0] : lo) + 31; break;
+        case FX_STOP: crash.env = 0.0f; fb_note = (gtr[0].cur[0] >= 0 ? gtr[0].cur[0] : lo) + 31; fb_hz = mtof((float)fb_note); break;
         default: break;
         }
     } else {
@@ -1585,6 +1623,7 @@ static void do_cmds(void)
             else rec_state = 0;
             break;
         case C_OUT: headphones = (int)a; break;
+        case C_STAGE: if (b < P_NPARAMS) { par_stage[b] = (int16_t)(uint16_t)a; stage_mask[b >> 5] |= 1u << (b & 31); } break;
         case C_SWITCH: sw_armed = 1; en_st.sw_armed = 1; if (!playing) { do_switch(); step_abs = -1; } break;
         case C_SWCANCEL: { int i; sw_armed = 0; en_st.sw_armed = 0; for (i = 0; i < (int)(sizeof stage_mask / 4); i++) stage_mask[i] = 0; break; }
         case C_PANIC: { int i; for (i = 0; i < 3; i++) mute_gtr(i, 0.0f); playing = 0; nheld = 0; fx_on = 0; break; }
@@ -1608,7 +1647,7 @@ static void do_switch(void)
 {
     int p;
     for (p = 0; p < P_NPARAMS; p++)
-        if (stage_mask[p >> 5] >> (p & 31) & 1u) { par[p] = par_stage[p]; }
+        if (stage_mask[p >> 5] >> (p & 31) & 1u) { par[p] = par_stage[p]; par_ui[p] = par_stage[p]; }
     for (p = 0; p < (int)(sizeof stage_mask / 4); p++) stage_mask[p] = 0;
     sw_armed = 0; en_st.sw_armed = 0; en_st.sw_left = 0;
     en_st.sw_count++;
@@ -1744,17 +1783,29 @@ static void on_step(void)
         en_st.chord_i = (uint8_t)(riff_ix(step_abs) / bl);
         en_st.blen = (uint8_t)bl; en_st.meter = (uint8_t)(R->meter & 3);
     }
+    rate_now = trem_rate(); ring_now = part_ring();
     en_st.steps++;
+}
+
+/* die Uhr: ganze 16tel (step_abs) plus Bruchteil; bleibt über Stunden genau (kein großer Float-Zähler) */
+static inline void clock_tick(float sps)
+{
+    if (step_abs < 0) on_step();                          /* die Eins des Songs sofort */
+    else {
+        step_phase += sps;
+        if (step_phase >= 1.0f) { step_phase -= 1.0f; on_step(); }
+    }
+    sample_n++;
 }
 
 /* der Anschlag der Gitarren (je Gitarre mit eigenem Timing) */
 static void guitars_pick(void)
 {
     float sps = steps_per_sample();
-    float pos16 = pos_beats * 4.0f;                       /* 16tel seit Songbeginn, gebrochen */
+    float pos16 = (float)(step_abs - part_start) + step_phase;   /* 16tel seit Beginn des Teils, gebrochen (bleibt klein) */
     int k;
-    float rate = trem_rate();
-    int ring = part_ring();
+    float rate = rate_now;
+    int ring = ring_now;
     int keys = en_st.keys_own && nheld && par[P_KEYS] == KEYS_HOLD;
     if (keys) { rate = (float)(0.5f * (float)(1 << (par[P_KRATE] & 3))); if ((par[P_KRATE] & 3) == 2) rate = 1.5f; ring = 0; }
     (void)sps;
@@ -1762,12 +1813,17 @@ static void guitars_pick(void)
         gtr_t *g = &gtr[k];
         int8_t notes[3];
         float jit = g->off + (float)par[P_DOUBLE] * 0.01f * g->jit;     /* Samples */
-        float ppos = (pos16 - jit * sps) * rate;          /* Anschlagindex mit Versatz */
+        float ppos = (pos16 - jit * sps) * rate;          /* Anschlagindex mit Versatz, ab dem Teilbeginn */
+        if (g->pick_base != part_start) {                 /* ein neuer Teil: der letzte Index im neuen Maß */
+            float sh = (float)(part_start - g->pick_base) * rate;
+            g->next_pick -= (int)fm_floorf(sh + 0.5f);
+            g->pick_base = part_start;
+        }
         int pi = (int)fm_floorf(ppos);
         if (pi == g->next_pick) continue;
         if (pi < g->next_pick && g->next_pick - pi < 4) continue;
         g->next_pick = pi;
-        int step = (int)fm_floorf((float)pi / rate);
+        int step = part_start + (int)fm_floorf((float)pi / rate);
         if (!playing) continue;
         if (fx_on & 1u << FX_STOP) { if (k < 2) mute_gtr(k, 0.9f); continue; }
         if (k == 2) {                                     /* Lead */
@@ -1830,6 +1886,7 @@ void en_init(void)
 {
     int i, k;
     en_style_recipe(ST_RAW, (int16_t *)par);
+    for (i = 0; i < P_NPARAMS; i++) par_ui[i] = par[i];
     for (i = 0; i < 3; i++) {
         gtr_t *g = &gtr[i];
         g->nstr = i == 2 ? 1 : 3;
@@ -1871,11 +1928,58 @@ void en_init(void)
 }
 
 /* ================================================================== Render */
+/* am Blockende: Filterzustände, die gegen null laufen, auf null (Denormal-Zahlen bremsen manche FPU um das 30-Fache) */
+static void flush_states(void)
+{
+    static bq_t *const BQ[] = {&kick.chp, &kick.hpo, &snare.bp, &snare.hp, &ride.h1, &ride.h2, &hat.h1, &hat.h2, &crash.h1,
+                               &crash.h2, &bass.lp, &bass.lp2, &bass.hp, &pad.lp, &wind.bp, &vox.f[0], &vox.f[1], &vox.f[2],
+                               &vox.hp, &vox.lp, &choir.f1, &choir.f2, &choir.f3, &choir.lp, &cel_hp[0], &cel_hp[1],
+                               &cel_lp[0], &cel_lp[1], &kv_lp[0], &kv_lp[1], &spk_hp[0], &spk_hp[1], &spk_hp2[0],
+                               &spk_hp2[1], &spk_lo[0], &spk_lo[1]};
+    int k, j;
+    for (k = 0; k < (int)(sizeof BQ / sizeof BQ[0]); k++) { BQ[k]->z1 = fm_flush(BQ[k]->z1); BQ[k]->z2 = fm_flush(BQ[k]->z2); }
+    for (k = 0; k < 3; k++) {
+        gtr_t *g = &gtr[k];
+        bq_t *f = &g->tight;
+        for (j = 0; j < GTR_NBQ; j++) { f[j].z1 = fm_flush(f[j].z1); f[j].z2 = fm_flush(f[j].z2); }
+        g->pv1 = fm_flush(g->pv1); g->pv2 = fm_flush(g->pv2); g->mute_lp = fm_flush(g->mute_lp); g->env = fm_flush(g->env);
+        for (j = 0; j < 3; j++) { ks_t *s = &g->str[j]; s->lp = fm_flush(s->lp); s->apx = fm_flush(s->apx); s->apy = fm_flush(s->apy); }
+    }
+    for (k = 0; k < 4; k++) { cL[k].s = fm_flush(cL[k].s); cR[k].s = fm_flush(cR[k].s); }
+}
+/* Ruhe: alles auf null (beim nächsten PLAY beginnt es sauber; vorher wird nichts gerechnet) */
+static int idle;
+static void silence_all(void)
+{
+    int k;
+    for (k = 0; k < 3; k++) gtr_sleep(&gtr[k]);
+    rev_init();
+    kick.amp = kick.click = 0.0f; snare.na = snare.ta = 0.0f; ride.env = hat.env = crash.env = 0.0f; tom.amp = 0.0f;
+    bass.amp = 0.0f; pad.lvl = 0.0f; wind.lvl = 0.0f; choir.amp = 0.0f; vox.amp = 0.0f; bell.amp = 0.0f;
+    fb_amp = 0.0f; slide_env = 0.0f;
+    flush_states();
+}
+
 void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
 {
     uint32_t i;
+    {   /* die Werte der Oberfläche: ein Satz für den ganzen Block */
+        int p;
+        for (p = 0; p < P_NPARAMS; p++) par[p] = par_ui[p];
+    }
     do_cmds();
     if (sw_armed && !playing) { do_switch(); step_abs = -1; }     /* (nach einem STOP: sofort) */
+    if (!playing && play_fade <= 0.0f) {                 /* Ruhe: nichts klingt, nichts wird gerechnet */
+        if (!idle) { idle = 1; silence_all(); }
+        for (i = 0; i < 2u * n; i++) out[i] = 0;
+        en_st.out_level = 0.0f;
+        en_st.playing = 0; en_st.stopping = 0; en_st.fx_on = fx_on; en_st.vox_on = 0; en_st.choir_on = 0;
+        en_st.rec = 0; en_st.rec_armed = (uint8_t)(rec_state == 1); en_st.bann = (uint8_t)bann; en_st.bpm = tempo_now();
+        en_st.part_next = (uint8_t)(part_req >= 0 ? part_req : 0xFF);
+        en_st.kick_glow = en_st.snare_glow = en_st.crash_glow = en_st.gtr_glow = 0.0f;
+        return;
+    }
+    idle = 0;
     float sps = steps_per_sample();
     float dt = (float)n / SR;
     int k;
@@ -1911,12 +2015,16 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
     float ceiling = speaker ? 0.5f : 0.95f;
     float gain = (float)gain_q12 * (1.0f / 4096.0f) * 8300000.0f;
     float qstep = kv > 0.05f ? fm_exp2f(-(16.0f - 7.0f * kv)) * 2.0f : 0.0f;
+    float sat_dr = 1.0f + 2.0f * (kv - 0.5f), sat_inv = 1.0f / sat_dr;     /* (die Divisionen einmal je Block) */
+    float lvl_acc = en_st.out_level;
+    kick_tune = (float)par[P_KTUNE];
     if (fx_on & 1u << FX_DECAY) {                         /* Zerfall: Bits und Abtastrate fallen */
         float t = fx_t[FX_DECAY];
         crush_bits = 16.0f - 11.0f * (t > 3.0f ? 1.0f : t / 3.0f);
         crush_hold = 1 + (int)(7.0f * (t > 3.0f ? 1.0f : t / 3.0f));
         qstep = fm_exp2f(-crush_bits) * 2.0f;
     }
+    float qinv = qstep > 0.0f ? 1.0f / qstep : 0.0f;
     /* Feedback: ein Oberton schwillt an */
     float fb_tgt = (fx_on & 1u << FX_FEEDBACK) ? 0.45f : 0.0f;
     if (fx_on & 1u << FX_STOP) {                          /* Stopp: Feedback schwillt an, nach 2,5 s klingt es aus */
@@ -1940,18 +2048,13 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
     }
     for (i = 0; i < n; i++) {
         /* Uhr */
-        if (playing) {
-            pos_beats += sps * 0.25f;
-            float p16 = pos_beats * 4.0f;
-            if ((int)fm_floorf(p16) > step_abs) on_step();
-            sample_n++;
-        }
+        if (playing) clock_tick(sps);
         if ((i & 7) == 0) guitars_pick();
         /* Feedback und Pick-Slide in den Verstärker */
         fb_amp += (fb_tgt - fb_amp) * 0.00006f;
         float fbs = 0.0f;
         if (fb_amp > 1e-4f) {
-            fb_ph += mtof((float)fb_note) * (1.0f / SR) * (1.0f + 0.003f * sin_t(fx_t[FX_FEEDBACK] * 5.5f));
+            fb_ph += fb_hz * (1.0f / SR) * (1.0f + 0.003f * sin_t(fx_t[FX_FEEDBACK] * 5.5f));
             if (fb_ph >= 1.0f) fb_ph -= 1.0f;
             fbs = sin_t(fb_ph) * fb_amp;
         }
@@ -1967,18 +2070,20 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
             if (!(fx_on & 1u << FX_SLIDE)) slide_env *= 0.9995f;
         }
         gtr[0].fb_in = fbs + sl; gtr[1].fb_in = fbs * 0.6f + sl;
+        if (gtr[0].fb_in != 0.0f) { gtr[0].sleep = 0; gtr[1].sleep = 0; }   /* Feedback, Pick-Slide wecken */
         float mute = (fx_on & 1u << FX_MUTE) ? 1.0f : 0.0f;
-        float gL = gtr_tick(&gtr[0], mute), gR = gtr_tick(&gtr[1], mute), gD = gtr_tick(&gtr[2], 0.0f);
+        float gL = gtr[0].sleep ? 0.0f : gtr_tick(&gtr[0], mute), gR = gtr[1].sleep ? 0.0f : gtr_tick(&gtr[1], mute);
+        float gD = gtr[2].sleep ? 0.0f : gtr_tick(&gtr[2], 0.0f);
         /* Gate und Pumpen (Electronic BM) */
         float gg = 1.0f;
         if (fx_on & 1u << FX_GATE) {
-            float ph = pos_beats * 4.0f; ph -= fm_floorf(ph);
+            float ph = step_phase;
             float tgt = ph < 0.55f ? 1.0f : 0.0f;
             gate_phase += (tgt - gate_phase) * 0.08f;
             gg = gate_phase;
         }
         if (fx_on & 1u << FX_PUMP) {
-            float ph = pos_beats - fm_floorf(pos_beats);
+            float ph = ((float)(step_abs & 3) + step_phase) * 0.25f;
             if (ph < 0.01f) pump_env = 1.0f;
             pump_env *= 0.99983f;
             gg *= 1.0f - 0.92f * pump_env;
@@ -1997,20 +2102,26 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
         float send = (gL + gR) * glvl * 0.5f * (revs + ((fx_on & 1u << FX_FREEZE) ? 0.6f : 0.0f)) + gD * llvl * 0.9f * (0.3f + revs) + (sn * 0.42f + cr + tm) * 0.5f * drums_g * revs
                    + pa * 0.5f + wi * 0.2f + (bl + vx + ch) * (0.2f + fxrev);
         float rl, rr;
-        rev_tick(send * rev_norm, &rl, &rr);
+        float rin = send * rev_norm;
+        if (rev_sleep && fm_fabsf(rin) > 1e-6f) rev_sleep = 0;
+        if (!rev_sleep) {
+            rev_tick(rin + 1e-18f, &rl, &rr);             /* (der winzige Gleichanteil hält die Puffer aus dem Denormal-Bereich) */
+            float a = fm_fabsf(rin) + fm_fabsf(rl) + fm_fabsf(rr);
+            if (a > rev_peak) rev_peak = a;
+        } else rl = rr = 0.0f;
         L += rl; R += rr;
         L *= 0.42f; R *= 0.42f;                           /* Luft für KVLT und die Effekte; nach dem Ring wieder aufgeholt */
         /* KVLT */
         float M = 0.5f * (L + R), S = 0.5f * (L - R) * width;
         L = M + S; R = M - S;
-        if (kv > 0.5f) { float dr = 1.0f + 2.0f * (kv - 0.5f); L = ftanh(bq(&kv_lp[0], L) * dr) / dr; R = ftanh(bq(&kv_lp[1], R) * dr) / dr; }
+        if (kv > 0.5f) { L = ftanh(bq(&kv_lp[0], L) * sat_dr) * sat_inv; R = ftanh(bq(&kv_lp[1], R) * sat_dr) * sat_inv; }
         if (kv > 0.0f) { L += fnoise() * 0.004f * kv; R += fnoise() * 0.004f * kv; }
         if (fx_on & 1u << FX_CELLAR) {                    /* Keller: altes Demo, Radio */
             L = ftanh(bq(&cel_lp[0], bq(&cel_hp[0], L)) * 2.5f) * 0.6f;
             R = ftanh(bq(&cel_lp[1], bq(&cel_hp[1], R)) * 2.5f) * 0.6f;
         }
         if (crush_hold > 1) { if (++crush_cnt >= crush_hold) { crush_cnt = 0; chl = L; chr = R; } L = chl; R = chr; }
-        if (qstep > 0.0f) { L = (float)(int)(L / qstep) * qstep; R = (float)(int)(R / qstep) * qstep; }
+        if (qstep > 0.0f) { L = (float)(int)(L * qinv) * qstep; R = (float)(int)(R * qinv) * qstep; }
         /* Ringpuffer (mono): schreiben, dann Tape-Stop / Stutter / Reverse lesen */
         {
             float m = 0.5f * (L + R);
@@ -2059,13 +2170,23 @@ void en_render(int32_t *out, uint32_t n, uint32_t gain_q12)
         L = ftanh(L * f); R = ftanh(R * f);
         out[2 * i] = (int32_t)(L * gain);
         out[2 * i + 1] = (int32_t)(R * gain);
-        en_st.out_level += (pk - en_st.out_level) * 0.001f;
+        lvl_acc += (pk - lvl_acc) * 0.001f;
     }
+    en_st.out_level = lvl_acc;
+    /* stille Stimmen schlafen legen; der Hall schläft, wenn nichts hinein- und nichts herausgeht */
+    for (k = 0; k < 3; k++) {
+        gtr_t *g = &gtr[k];
+        if (!g->sleep && g->peak < 1e-5f && g->fb_in == 0.0f) gtr_sleep(g);
+        g->peak = 0.0f;
+    }
+    if (!rev_sleep && rev_peak < 1e-6f) { rev_sleep = 1; rev_init(); }
+    rev_peak = 0.0f;
+    flush_states();
     /* Zustand für den Bildschirm */
     {
         const part_t *p = cur_part();
         en_st.part_i = (uint8_t)part_i; en_st.bar_in_part = (uint16_t)bar_i;
-        float fr = pos_beats * 4.0f - (float)step_abs;
+        float fr = step_phase;
         if (fr < 0.0f) fr = 0.0f;
         if (fr > 1.0f) fr = 1.0f;
         en_st.beat_frac = ((float)step_i + fr) / (float)(blen_now > 0 ? blen_now : 16);
