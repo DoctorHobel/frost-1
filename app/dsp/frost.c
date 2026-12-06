@@ -7,10 +7,8 @@
 
 #if defined EN_HOST || defined PLAT_HOST
 #define EN_POOL
-#define EN_C1
 #else
 #define EN_POOL __attribute__((section(".pool")))
-#define EN_C1 __attribute__((section(".c1_text")))   /* im RAM: der Job des zweiten Kerns, ohne Cache-Fehlgriffe */
 #endif
 #define BARRIER() __asm__ volatile("" ::: "memory")
 #define SR EN_SR
@@ -1502,7 +1500,7 @@ static void gev_apply(gtr_t *g, const gev_t *e)  /* (im Job) */
     }
 }
 static int gjob_n;                       /* die Länge des Blocks, den der Job rechnet */
-EN_C1 static void gtr_job(uint32_t b)    /* die drei Gitarren eines Blocks: Ereignisse, Saiten, Verstärker, Box */
+static void gtr_job(uint32_t b)          /* die drei Gitarren eines Blocks: Ereignisse, Saiten, Verstärker, Box */
 {
     int k, i, n = gjob_n;
     for (k = 0; k < 3; k++) {
