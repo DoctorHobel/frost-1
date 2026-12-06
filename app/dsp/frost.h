@@ -38,6 +38,7 @@ enum {
     P_JOURNEY,                                 /* Reise: Aus (Song wiederholt), Bleiben, Manchmal, Oft */
     P_SPEAKER,                                 /* Lautsprecher-Modus: Auto, Aus, An */
     P_SLEEP,                                   /* Nachtwache: Ausblenden nach 0, 30, 60, 90 min */
+    P_SWITCH,                                  /* ein vorgemerkter Wechsel kommt: 0 am Taktende, 1 nach 4 Takten, 2 am Teilende */
     P_NPARAMS
 };
 typedef struct {
@@ -60,8 +61,10 @@ extern const char *const EN_STYLE_SHORT[EN_NSTYLES];
 void en_style_recipe(int style, int16_t *par);   /* die Werte eines Stils (Rezept) in par[P_NPARAMS] */
 
 /* Skalen (P_SCALE) */
-#define EN_NSCALES 7
+#define EN_NSCALES 9
 extern const char *const EN_SCALE_NAME[EN_NSCALES];
+uint16_t en_scale_mask(int scale);
+int en_chord_quality(int rel);                 /* der Akkord auf der Stufe rel (Halbtöne über der Tonart): 0 Moll, 1 Dur, 2 vermindert */           /* Bit n: Halbton n über dem Grundton gehört zur Skala */
 
 /* Songteile */
 enum { PT_INTRO, PT_A, PT_B, PT_C, PT_BRIDGE, PT_CLIMAX, PT_OUTRO, PT_N };
@@ -91,6 +94,11 @@ void en_fx(int i, int on);                     /* Effekt i an (1) / aus (0) */
 void en_fx_off(void);
 void en_rec(int on);                           /* Riff-Rekorder: Aufnahme ab dem nächsten Takt / stoppen */
 void en_out(int headphones);                   /* 0 Lautsprecher, 1 Kopfhörer */
+/* vorgemerkter Wechsel: Werte vormerken (stage), dann scharf schalten. Am Wechselpunkt (P_SWITCH) übernimmt die Engine
+ * sie und beginnt auf der Eins einen neuen Song; ohne Wiedergabe sofort. cancel verwirft alles Vorgemerkte. */
+void en_stage(int p, int v);
+void en_switch(void);
+void en_switch_cancel(void);
 void en_panic(void);
 
 /* eigene Riffs (vom Rekorder): je Riff 64 Schritte (4 Takte zu 16), je Schritt 3 Saiten (MIDI, -1 aus) */
@@ -133,10 +141,16 @@ typedef struct {
     uint32_t steps;                            /* 16tel seit dem Start (Tests) */
     float lim_gr;                              /* Limiter jetzt (1 = nichts) */
     uint8_t vox_on, choir_on;                  /* eine Stimme / der Chor klingt (Tests) */
+    uint8_t blen, meter;                       /* 16tel im Takt, Taktart (0 4/4, 1 3/4, 2 6/8, 3 7/8) */
+    uint8_t sw_armed;                          /* ein Wechsel ist vorgemerkt */
+    uint16_t sw_left;                          /* 16tel bis zum Wechsel */
+    uint16_t sw_count;                         /* Wechsel seit dem Start (die Oberfläche übernimmt die Werte) */
 } en_state_t;
 extern volatile en_state_t en_st;
 
 /* für den Titel- und Logo-Generator: ein Titel aus dem Seed */
 void en_title(uint32_t seed, int style, char *buf, int n);
+/* das Drum-Raster eines Feels in einer Taktart (Bits = 16tel), wie die Engine es spielt */
+void en_drum_rows(int feel, int meter, uint16_t *kick, uint16_t *snare, uint16_t *cym);
 void en_cpu(int pct);                          /* die CPU-Last jetzt, Prozent (aus der Oberfläche, je Frame) */
 extern volatile uint8_t en_style_req;          /* die Reise wünscht diesen Stil (0xFF keiner); die Oberfläche setzt ihn */

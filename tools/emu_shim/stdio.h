@@ -15,6 +15,9 @@ static inline size_t fread(void *p, size_t a, size_t b, FILE *f) { (void)p; (voi
 static inline int fflush(FILE *f) { (void)f; return 0; }
 static inline int fseek(FILE *f, long a, int b) { (void)f; (void)a; (void)b; return 0; }
 #define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+static inline long ftell(FILE *f) { (void)f; return -1; }   /* (im Browser gibt es keine Dateien: fopen liefert immer 0) */
 #define printf(...) ((void)0)
 #define fprintf(...) ((void)0)
 #define puts(...) ((void)0)

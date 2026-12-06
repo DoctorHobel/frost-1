@@ -1,4 +1,12 @@
 # FROST-1: Rundgang durch alle Seiten, mit Bildern
+wait 1400
+shot splash.png
+expect splash 1
+expect playing 0
+tap HOME
+wait 500
+expect splash 0
+tap PLAY
 wait 3000
 shot song.png
 expect playing 1
@@ -55,6 +63,6 @@ shot pic.png
 tap PLAY
 wait 300
 turn PRESET 3
-wait 1500
+wait 3500
 shot style.png
 expect style 3

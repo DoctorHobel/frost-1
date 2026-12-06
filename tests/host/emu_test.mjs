@@ -35,6 +35,10 @@ function shot(name) {
 }
 const tap = (b) => { ex.web_buttons(1 << b); run(0.1); ex.web_buttons(0); run(0.1); };
 const t0 = Date.now();
+run(1.5);
+shot("emu_splash");
+tap(6); run(0.6);                               // HOME: den Splash wegtippen
+tap(10);                                        // PLAY: nach dem Einschalten spielt nichts von selbst
 run(40);
 const ms = Date.now() - t0;
 console.log(`  40 s: peak ${peak.toFixed(3)}, rms ${Math.sqrt(sum / n).toFixed(4)}, blits ${ex.web_blits()}, ${ms} ms`);
@@ -42,7 +46,7 @@ check(bad === 0, `NaN oder ueber Vollaussteuerung: ${bad}`);
 check(peak > 0.1 && peak < 1, `peak ${peak}`);
 check(ex.web_blits() > 100, "der Bildschirm wurde gezeichnet");
 shot("emu_song");
-ex.web_enc(2, 1); run(3);                       // PRESETS: der naechste Stil
+ex.web_enc(2, 1); run(5);                       // PRESETS: der naechste Stil (vorgemerkt, Wechsel auf der Eins)
 shot("emu_style");
 ex.web_buttons(1 << 8); run(0.1); ex.web_buttons(0); run(0.3);   // ARP: Spielen
 ex.web_keys(1 << 11); run(2); ex.web_keys(0); run(1);           // E4 halten

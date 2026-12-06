@@ -7,9 +7,9 @@ riffs_t riffs_store;
 
 int global_par(int p)
 {
-    return p == P_STYLE || p == P_ROOT || p == P_KEYS || p == P_VOICING || p == P_KRATE || p == P_OWN ||
+    return p == P_STYLE || p == P_KEYS || p == P_VOICING || p == P_KRATE || p == P_OWN ||
            p == P_RECLEN || p == P_FXLVL || p == P_FXAUTO || p == P_VOX || p == P_FXREV || p == P_JOURNEY ||
-           p == P_SPEAKER || p == P_SLEEP || p == P_LOCT;
+           p == P_SPEAKER || p == P_SLEEP || p == P_LOCT || p == P_SWITCH;
 }
 
 void project_defaults(void)
@@ -19,7 +19,7 @@ void project_defaults(void)
     proj.format = PROJ_FORMAT;
     for (s = 0; s < EN_NSTYLES; s++) en_style_recipe(s, proj.slot[s]);
     en_style_recipe(ST_RAW, proj.par);
-    proj.pic_after = 2;
+    proj.pic_after = 1;                                      /* der Mood-Screen nach 10 s */
     proj.leds = 1;
 }
 

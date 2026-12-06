@@ -15,7 +15,8 @@ FINDINGS = []
 def finding(area, ok, what, detail=""):
     FINDINGS.append({"area": area, "ok": bool(ok), "what": what, "detail": detail})
 
-PRELUDE = ["jack in", "wait 300", "tap FX", "spin K2 -40", "tap FX", "wait 200"]   # Kopfhörer, Auto-FX aus (vergleichbar)
+START = ["jack in", "wait 300", "tap HOME", "wait 500"]                              # Kopfhörer, den Splash wegtippen
+PRELUDE = START + ["tap PLAY", "tap FX", "spin K2 -40", "tap FX", "wait 200"]      # PLAY, Auto-FX aus (vergleichbar)
 
 def run(name, lines, prelude=True):
     d = os.path.join(OUT, name)
@@ -108,10 +109,24 @@ for line in u.strip().splitlines():
 UNIT = {6: "OK   Dive" in u, 7: "OK   Dissonanz" in u, 8: "OK   Harmonie" in u}
 
 # ------------------------------------------------------------------ 1 Start, Transport
-d, log = run("boot", ["wav a.wav", "wait 8000"], prelude=False)
+d, log = run("boot", ["wav a.wav", "wait 1500", "shot splash.png", "expect splash 1", "wait 5000", "expect splash 0", "expect view 0",
+                       "expect playing 0", "wait 1000", "tap PLAY", "wait 4000"], prelude=False)
 x = load(f"{d}/a.wav")
-t = first_time(x, -45)
-finding("Start", t is not None and t < 3.0, "Klang nach dem Einschalten", f"hoerbar nach {t:.2f} s" if t is not None else "keiner")
+finding("Start", "FAIL" not in log, "Einschalten: Splash, danach Song-Seite, nichts spielt von selbst", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:120])
+finding("Start", db(win(x, 0, 7.4)) < -70, "Einschalten: still, bis PLAY kommt", f"{db(win(x, 0, 7.4)):.0f} dB")
+t = first_time(x, -45, after=7.5)
+finding("Start", t is not None and t - 7.5 < 3.0, "PLAY nach dem Start: Klang", f"hoerbar nach {t - 7.5:.2f} s" if t is not None else "keiner")
+d, log = run("splash_skip", ["wait 800", "tap SEL", "wait 450", "expect splash 0", "expect view 0", "expect playing 0"], prelude=False)
+finding("Start", "FAIL" not in log, "Splash: eine Taste blendet ihn sofort aus (ohne sonst etwas zu tun)", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:120])
+# Mood-Screen nach 10 s ohne Berührung; der Regler-Glitch: Drehen über das Ende bleibt auf der Seite
+d, log = run("idle_mood", ["tap ENV", "wait 9000", "expect view 3", "spin K1 400", "spin K1 -800", "wait 300", "expect view 3",
+                           "wait 9500", "expect view 3", "wait 1200", "expect view 2", "shot mood.png"])
+finding("Bedienung", "FAIL" not in log, "Mood-Screen nach 10 s ohne Beruehrung, nicht waehrend man dreht", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
+# der vorgemerkte Wechsel: erst nach 1,5 s Ruhe scharf, dann auf der Eins; weiteres Drehen setzt die Wahl zurück
+d, log = run("switch", ["wait 3000", "turn PRESET 1 150", "wait 1000", "expect pending 1", "turn PRESET 1 150", "wait 1000",
+                        "expect pending 1", "expect style 0", "wait 3500",
+                        "expect pending 0", "expect style 2", "shot after.png"])
+finding("Bedienung", "FAIL" not in log, "Stilwahl: vorgemerkt, nach 1,5 s Ruhe scharf, Wechsel auf der Eins", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 
 d, log = run("stop", ["wait 8000", "wav a.wav", "wait 1000", "tap PLAY", "expect stopping 1", "wait 3000", "expect playing 0", "wait 17000", "tap PLAY", "wait 6000"])
 x = load(f"{d}/a.wav")
@@ -145,8 +160,8 @@ finding("Transport", db(win(x, 0.5, 1.9)) < -80, "MASTER auf 0 = still", f"{db(w
 # ------------------------------------------------------------------ 2 Stile
 style_feat = {}
 for st in range(8):
-    lines = ["wait 500"] + (["turn PRESET 1 120"] * st) + ["wait 2500", "wav a.wav", "wait 30000"]
-    d, log = run(f"style{st}", lines)
+    lines = START + (["turn PRESET 1 120"] * st) + ["wait 2000", "tap PLAY", "tap FX", "spin K2 -40", "tap FX", "wait 2500", "wav a.wav", "wait 30000"]
+    d, log = run(f"style{st}", lines, prelude=False)
     x = load(f"{d}/a.wav")
     pk = float(np.abs(x).max())
     clip = int((np.abs(x) > 0.995).sum())
@@ -164,6 +179,31 @@ close = [(a, b, dist[a, b]) for a in range(8) for b in range(a + 1, 8) if dist[a
 finding("Stile", not close, "Stile klingen unterscheidbar (Klangfarbe)",
         "zu aehnlich: " + ", ".join(f"{a}/{b} ({v:.1f} dB)" for a, b, v in close) if close else "kleinster Abstand %.1f dB" % min(dist[a, b] for a in range(8) for b in range(a + 1, 8)))
 finding("Stile", True, "Anschlagdichte je Stil (Info)", ", ".join(f"{s}:{style_feat[s]['onsets']:.1f}/s" for s in range(8)))
+# Harmonik unabhängig von der Tonart: Tonklassen relativ zum Grundton des Stils (Dur/Moll, Dorisch, Tritonus ...)
+ROOT = [4, 2, 9, 2, 6, 11, 1, 9]          # die Tonart je Stil (Rezept)
+def chroma(x):
+    n = 16384; acc = None
+    for i in range(0, len(x) - n, n // 2):
+        s2 = np.abs(np.fft.rfft(x[i:i + n] * np.hanning(n))) ** 2; acc = s2 if acc is None else acc + s2
+    f = np.fft.rfftfreq(n, 1 / SR); m = (f > 70) & (f < 2000)
+    c = np.bincount(np.round(69 + 12 * np.log2(f[m] / 440)).astype(int) % 12, weights=acc[m], minlength=12)
+    return c / c.sum()
+def rhythm(x):             # Modulationsspektrum der Anstiege (0,5 bis 30 Hz): Tempo und Muster
+    hop = 256; e = np.sqrt(np.array([np.mean(x[i:i + hop] ** 2) for i in range(0, len(x) - hop, hop)]))
+    e = np.maximum(np.diff(e), 0); e -= e.mean()
+    M = np.abs(np.fft.rfft(e * np.hanning(len(e)))); fm = np.fft.rfftfreq(len(e), hop / SR)
+    v = np.array([M[(fm >= 0.5 * 1.25 ** k) & (fm < 0.5 * 1.25 ** (k + 1))].mean() for k in range(17)]); return v / v.sum()
+for st in range(8):
+    x = load(f"{OUT}/style{st}/a.wav")
+    style_feat[st]["chroma"] = np.roll(chroma(x), -ROOT[st]); style_feat[st]["rhythm"] = rhythm(x)
+hd = np.array([[0.5 * np.abs(style_feat[a]["chroma"] - style_feat[b]["chroma"]).sum() for b in range(8)] for a in range(8)])
+rd = np.array([[0.5 * np.abs(style_feat[a]["rhythm"] - style_feat[b]["rhythm"]).sum() for b in range(8)] for a in range(8)])
+hclose = [(a, b, hd[a, b]) for a in range(8) for b in range(a + 1, 8) if hd[a, b] < 0.1]
+finding("Stile", not hclose, "Stile unterscheidbar (Harmonik, tonartunabhaengig)",
+        "zu aehnlich: " + ", ".join(f"{a}/{b} ({v:.2f})" for a, b, v in hclose) if hclose else "kleinster Abstand %.2f" % min(hd[a, b] for a in range(8) for b in range(a + 1, 8)))
+both = [(a, b) for a in range(8) for b in range(a + 1, 8) if dist[a, b] < 2.0 and rd[a, b] < 0.08]
+finding("Stile", not both, "Stile unterscheidbar (Klangfarbe oder Rhythmus deutlich)",
+        "zu aehnlich: " + ", ".join(f"{a}/{b}" for a, b in both) if both else "kleinster Rhythmus-Abstand %.2f" % min(rd[a, b] for a in range(8) for b in range(a + 1, 8)))
 
 # ------------------------------------------------------------------ 3 Regler mit hörbarer Wirkung
 NAV = {"HOME": ["tap ENV", "tap HOME"], "ENV": ["tap ENV"], "SEL": ["tap SEL"], "LFO": ["tap LFO"], "SEQ": ["tap SEQ"]}
@@ -188,7 +228,14 @@ def modfreq(x):            # die stärkste Modulation der Hüllkurve im Gitarren
     M = np.abs(np.fft.rfft(env * np.hanning(len(env)))); fm = np.fft.rfftfreq(len(env), hop / SR)
     m = (fm > 4) & (fm < 40)
     return float(fm[m][np.argmax(M[m])])
-knob_effect("Tremolo 8tel vs 32tel", "ENV", "K3", -5, 5, lambda a, b: modfreq(b) / max(modfreq(a), 0.1), 2.0)
+def modline(x, hz):        # Stärke der Hüllkurven-Modulation bei hz (Gitarrenband)
+    f = np.fft.rfftfreq(len(x), 1 / SR); X = np.fft.rfft(x); X[(f < 1200) | (f > 5000)] = 0
+    e = np.abs(np.fft.irfft(X, len(x))); hop = 64
+    env = np.array([e[i:i + hop].mean() for i in range(0, len(e) - hop, hop)]); env -= env.mean()
+    M = np.abs(np.fft.rfft(env * np.hanning(len(env)))); fm = np.fft.rfftfreq(len(env), hop / SR)
+    return float(M[np.abs(fm - hz) < 0.5].max())
+T32 = 190 * 8 / 60          # 32tel bei 190 BPM: die Drums spielen 16tel, die Linie gehört allein dem Tremolo
+knob_effect("Tremolo 8tel vs 32tel", "ENV", "K3", -5, 5, lambda a, b: modline(b, T32) / max(modline(a, T32), 1e-9), 2.0)
 knob_effect("Hall 0 vs 100", "SEL", "K1", -100, 100, lambda a, b: sdist(a, b), 1.0)
 knob_effect("Bass-Ausklang 20 vs 400 ms", "LFO", "K2", -400, 400, lambda a, b: sdist(a, b), 0.8)
 knob_effect("Kick lang 20 vs 300 ms", "SEQ", "K3", -300, 300, lambda a, b: sdist(a, b), 0.8)
@@ -280,7 +327,7 @@ finding("Rekorder", "FAIL" not in log, "REC nimmt 4 Takte auf und behaelt sie na
 d, log = run("rec_empty", ["wait 6000", "tap REC", "wait 8000", "expect own0 0", "shot msg.png"])
 finding("Rekorder", "FAIL" not in log, "REC ohne Tasten: kein leeres Riff gespeichert", "ok" if "FAIL" not in log else log[-160:])
 # Auto-FX hoch: Stimmen und Chor dürfen nie stehen bleiben (auch über Stilwechsel)
-lines = ["wait 2000", "tap FX", "spin K2 100"]
+lines = START + ["tap PLAY", "wait 2000", "tap FX", "spin K2 100"]
 for k in range(6):
     lines += ["wait 25000", "turn PRESET 1 150"]
 lines += ["spin K2 -100", "tap FX", "wait 12000", "expect vox 0", "expect choir 0", "wav a.wav", "wait 4000"]
@@ -294,10 +341,10 @@ finding("Effekte", "FAIL" not in log, "Schrei + Growl eingerastet und geloest, C
 d, log = run("home_cycle", ["wait 2000", "tap ENV", "tap HOME", "expect view 0", "tap HOME", "expect view 1", "tap HOME", "expect view 2",
                              "tap HOME", "expect view 0", "tap HOME", "tap HOME", "tap HOME", "expect view 0"])
 finding("Bedienung", "FAIL" not in log, "HOME: Song -> Album -> Bild -> Song, aus dem Bild zurueck zum Song", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
-d, log = run("persist", ["wait 3000", "turn PRESET 2 150", "wait 800", "spin K1 5", "tap SAVE", "wait 500", "reboot", "wait 2000",
+d, log = run("persist", ["wait 3000", "turn PRESET 2 150", "wait 4500", "spin K1 5", "tap SAVE", "wait 500", "reboot", "wait 2000",
                          "expect style 2", "expect dirty 0"])
 finding("Speichern", "FAIL" not in log, "SAVE + Neustart: Stil bleibt", "ok" if "FAIL" not in log else log[-200:])
-d, log = run("nosave", ["wait 3000", "turn PRESET 2 150", "wait 800", "leds"])
+d, log = run("nosave", ["wait 3000", "turn PRESET 2 150", "wait 4500", "leds"])
 finding("Speichern", "SAVE" in log, "Ungespeichert: SAVE leuchtet", log[log.find("lit"):][:120] if "lit" in log else log[-120:])
 
 # ------------------------------------------------------------------ 7 Lautsprecher

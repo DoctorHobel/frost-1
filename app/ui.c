@@ -27,11 +27,11 @@ static const int8_t PAGE_PAR[V_N][4] = {
     {P_SNARE, P_CYM, P_FILLS, P_HUMAN},          /* Drums 2 */
     {P_REV, P_SIZE, P_ATMO, P_WIND},             /* Raum */
     {P_ROOT, P_MINOR, P_TUNING, P_SPEAKER},      /* Setup */
-    {P_SLEEP, UP_PIC, UP_LEDS, UP_NONE},         /* Setup 2 */
+    {P_SLEEP, UP_PIC, UP_LEDS, P_SWITCH},        /* Setup 2 */
     {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* Anleitung */
     {P_FXLVL, P_FXAUTO, P_VOX, P_FXREV},         /* Effekte */
 };
-static const char *const PAGE_NAME[V_N] = {"SONG", "ALBUM", "BILD", "GITARREN", "GITARREN 2", "SPIELEN", "RIFF-REKORDER",
+static const char *const PAGE_NAME[V_N] = {"SONG", "ALBUM", "MOOD", "GITARREN", "GITARREN 2", "SPIELEN", "RIFF-REKORDER",
     "BASS", "DRUMS", "DRUMS 2", "RAUM UND ATMO", "SETUP", "SETUP 2", "ANLEITUNG", "EFFEKTE"};
 /* SELECT blättert durch diese */
 static const uint8_t PAGE_ORDER[] = {V_SONG, V_ALBUM, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_DRUM, V_DRUM2, V_ROOM,
@@ -73,7 +73,7 @@ static const char *help_of(int p)
     case P_SIZE: return "Groesse des Raums. Klein = Proberaum, gross = Kathedrale.";
     case P_ATMO: return "Synthflaeche in Intros, Bridges und ruhigen Teilen.";
     case P_WIND: return "Wind im Hintergrund.";
-    case P_ROOT: return "Tonart aller Riffs.";
+    case P_ROOT: return "Tonart der Riffs (je Stil).";
     case P_MINOR: return "An: jeder Akkord ist Moll. Aus: Akkorde aus der Skala.";
     case P_TUNING: return "Gitarren tiefer gestimmt: E, D, C, B.";
     case P_SPEAKER: return "Auto: eigener Klang fuer den Lautsprecher, voll ueber Kopfhoerer.";
@@ -83,7 +83,8 @@ static const char *help_of(int p)
     case P_FXAUTO: return "Wie oft Effekte von selbst kommen.";
     case P_VOX: return "Lautstaerke von Schrei, Growl, Fluestern.";
     case P_FXREV: return "Hall auf Effekten und Stimmen.";
-    case UP_PIC: return "Das Bild kommt, wenn nichts beruehrt wird.";
+    case UP_PIC: return "Der Mood-Screen kommt, wenn nichts beruehrt wird.";
+    case P_SWITCH: return "Stil, Skala, neuer Song: wann der Wechsel kommt.";
     case UP_LEDS: return "Lichter der Tasten und Knoepfe.";
     case UP_SLOT: return "Fach fuer gemerkte Songs. SAVE merkt, EDIT laedt.";
     default: return "";
@@ -114,6 +115,14 @@ static struct {
     int redraw;
     uint32_t last_draw;
     int hp;
+    int splash;                              /* der Splash läuft */
+    uint32_t splash_t0, splash_fade_t, splash_fade_len;
+    uint32_t face_t, face_next;              /* Mood-Screen: der letzte Blitz, der nächste */
+    int pend_style, pend_scale, pend_new;    /* vorgemerkt (-1 / 0: nichts) */
+    uint32_t pend_t;                         /* zuletzt gewählt (nach 1,5 s Ruhe wird scharf geschaltet) */
+    int pend_armed;
+    int pic_from;                            /* aus welcher Seite der Mood-Screen kam (FX: die Tasten bleiben Effekte) */
+    uint16_t sw_seen, sw_total;              /* Wechsel der Engine, die die Oberfläche schon kennt; 16tel beim Scharfschalten */
 } ui;
 
 static void t_cat(char *d, const char *s) { while (*d) d++; while (*s) *d++ = *s++; *d = 0; }
@@ -150,19 +159,19 @@ static void par_range(int p, int *lo, int *hi)
 {
     if (p >= 0) { *lo = en_param_info(p)->lo; *hi = en_param_info(p)->hi; return; }
     *lo = 0;
-    *hi = p == UP_PIC ? 3 : p == UP_LEDS ? 1 : p == UP_SLOT ? NFAV - 1 : 0;
+    *hi = p == UP_PIC ? 4 : p == UP_LEDS ? 1 : p == UP_SLOT ? NFAV - 1 : 0;
 }
 static const char *par_name(int p)
 {
     if (p >= 0) return en_param_info(p)->name;
-    return p == UP_PIC ? "Bild nach" : p == UP_LEDS ? "Lichter" : p == UP_SLOT ? "Fach" : "";
+    return p == UP_PIC ? "Mood nach" : p == UP_LEDS ? "Lichter" : p == UP_SLOT ? "Fach" : "";
 }
 static void par_text(int p, int v, char *b)
 {
-    static const char *const PIC[4] = {"Nie", "30 s", "1 min", "3 min"};
+    static const char *const PIC[5] = {"Nie", "10 s", "30 s", "1 min", "3 min"};
     if (p >= 0) { en_param_text(p, v, b); return; }
     b[0] = 0;
-    if (p == UP_PIC) t_cat(b, PIC[v & 3]);
+    if (p == UP_PIC) t_cat(b, PIC[v % 5]);
     else if (p == UP_LEDS) t_cat(b, v ? "An" : "Aus");
     else if (p == UP_SLOT) t_int(b, v + 1);
 }
@@ -304,11 +313,28 @@ static void logo_draw(int oy, uint16_t c)
             if (logo_bits[y][x >> 3] >> (x & 7) & 1) cv_pset(x, oy + y, c);
 }
 
-/* ================================================================== Bild: gefrorener Wald */
+/* das Logo doppelt so groß, um die Mitte (cy: wohin die Mitte des Logos kommt) */
+static void logo_draw2(int cy, uint16_t c)
+{
+    int x, y;
+    for (y = 0; y < LOGO_H; y++)
+        for (x = 0; x < LOGO_W; x++)
+            if (logo_bits[y][x >> 3] >> (x & 7) & 1) {
+                int sx = 120 + (x - LOGO_W / 2) * 2, sy = cy + (y - LOGO_H / 2) * 2;
+                cv_pset(sx, sy, c); cv_pset(sx + 1, sy, c); cv_pset(sx, sy + 1, c); cv_pset(sx + 1, sy + 1, c);
+            }
+}
+
+/* ================================================================== Mood-Screen und Splash: gefrorener Wald */
+/* Schnee, Mond, Wald. Ab und an blitzt ein Corpse-Paint-Gesicht auf (je Stil ein eigenes, faces.h) und blendet aus.
+ * Der Splash nach dem Einschalten ist dieselbe Szene mit dem FROST-Logo, Doctor Hobel und der Version. */
+#include "faces.h"
 #define NSNOW 90
 static struct { int16_t x, y; uint8_t s; } snow[NSNOW];
 static uint32_t pic_frame;
 static uint8_t ridge[240], trees[240];
+static int sc_gain = 256;                /* Helligkeit der ganzen Szene (Ein- und Ausblenden), 0..256 */
+static uint16_t gc(int r, int g, int b) { return RGB(r * sc_gain >> 8, g * sc_gain >> 8, b * sc_gain >> 8); }
 static void pic_init(void)
 {
     int i, x;
@@ -327,11 +353,39 @@ static void pic_init(void)
         }
     }
 }
-static void pic_draw(void)
+/* ein Gesicht in das Band (Zeilen y0 .. y0+hh), über das, was schon da ist: a 0..256 */
+static void face_band(int fi, int a, int fx, int fy, int y0, int hh)
+{
+    static const int16_t V[4] = {0, 4, 118, 236};
+    int y, x;
+    if (a <= 0 || fi < 0 || fi >= FACE_N) return;
+    for (y = 0; y < hh; y++) {
+        int fyy = y0 + y - fy;
+        if (fyy < 0 || fyy >= FACE_H) continue;
+        for (x = 0; x < FACE_W; x++) {
+            int q = FACES[fi][fyy][x >> 2] >> ((x & 3) * 2) & 3, sx = fx + x;
+            if (!q || (unsigned)sx >= 240u) continue;
+            uint16_t c = swap16(cv_px[y * 240 + sx]);
+            int br = (c >> 11) << 3, bg = ((c >> 5) & 63) << 2, bb = (c & 31) << 3, v = V[q] * sc_gain >> 8;
+            int r = br + ((v - br) * a >> 8), g = bg + ((v - bg) * a >> 8), b = bb + ((v + (q == 3 ? 6 : 0) - bb) * a >> 8);
+            cv_pset(sx, y, RGB(r < 0 ? 0 : r > 255 ? 255 : r, g < 0 ? 0 : g > 255 ? 255 : g, b < 0 ? 0 : b > 255 ? 255 : b));
+        }
+    }
+}
+/* der Blitz eines Gesichts: schnell da, kurz stehen, langsam weg (ms seit dem Blitz) */
+static int flash_a(uint32_t dt)
+{
+    if (dt < 40u) return (int)(dt * 256u / 40u);
+    if (dt < 220u) return 256;
+    if (dt < 1500u) return 256 - (int)((dt - 220u) * 256u / 1280u);
+    return 0;
+}
+/* die Szene: face (-1 keins) mit Stärke fa, splash: Logo und Text */
+static void scene_draw(int face, int fa, int splash)
 {
     int band, x, y, i;
     float lvl = en_st.out_level, flash = en_st.crash_glow;
-    int storm = en_st.feel == FE_BLAST ? 3 : en_st.feel == FE_NONE ? 1 : 2;
+    int storm = splash ? 2 : en_st.feel == FE_BLAST ? 3 : en_st.feel == FE_NONE ? 1 : 2;
     pic_frame++;
     for (i = 0; i < NSNOW; i++) {                      /* Schnee: dichter und schneller, je wilder die Musik */
         snow[i].y = (int16_t)(snow[i].y + snow[i].s * storm);
@@ -339,43 +393,112 @@ static void pic_draw(void)
         if (snow[i].y >= 240) { snow[i].y = 0; snow[i].x = (int16_t)lr(240); }
         if (snow[i].x >= 240) snow[i].x = 0;
     }
-    uint16_t sky = flash > 0.3f ? RGB(60, 64, 78) : RGB(8, 10, 16);
+    int lit = flash > 0.3f || fa > 230;                /* Becken oder der Blitz des Gesichts: der Himmel hellt auf */
+    uint16_t sky = lit ? gc(60, 64, 78) : gc(8, 10, 16);
     for (band = 0; band < 3; band++) {
         int y0 = band * 96, hh = band == 2 ? 48 : 96;
         cv_begin(240, (uint32_t)hh, sky);
-        /* Mond */
-        for (y = 0; y < hh; y++) {
+        for (y = 0; y < hh && !splash; y++) {          /* Mond (nicht hinter dem Logo des Splash) */
             int yy = y0 + y, dy = yy - 52;
-            for (x = 160; x < 216; x++) { int dx = x - 188; if (dx * dx + dy * dy < 22 * 22) cv_pset(x, y, RGB(214, 218, 226)); }
+            for (x = 160; x < 216; x++) { int dx = x - 188; if (dx * dx + dy * dy < 22 * 22) cv_pset(x, y, gc(214, 218, 226)); }
         }
-        /* Nebel: ein helles Band, das wandert */
-        for (y = 0; y < hh; y++) {
+        for (y = 0; y < hh; y++) {                     /* Nebel: ein helles Band, das wandert */
             int yy = y0 + y;
             if (yy > 118 && yy < 150 && ((yy + (int)(pic_frame / 3)) & 3) == 0)
-                for (x = (int)(pic_frame % 9); x < 240; x += 9) cv_pset(x, y, RGB(70, 76, 90));
+                for (x = (int)(pic_frame % 9); x < 240; x += 9) cv_pset(x, y, gc(70, 76, 90));
         }
-        /* Berge und Wald */
-        for (x = 0; x < 240; x++) {
+        for (x = 0; x < 240; x++) {                    /* Berge und Wald */
             int r = ridge[x], tt = 240 - trees[x];
             for (y = 0; y < hh; y++) {
                 int yy = y0 + y;
-                if (yy >= tt) cv_pset(x, y, RGB(2, 3, 5));
-                else if (yy >= r) cv_pset(x, y, RGB(22, 26, 36));
+                if (yy >= tt) cv_pset(x, y, gc(2, 3, 5));
+                else if (yy >= r) cv_pset(x, y, gc(22, 26, 36));
             }
         }
-        /* Schnee */
-        for (i = 0; i < NSNOW; i++) {
+        if (face >= 0) face_band(face, fa, 64, splash ? 58 : 44, y0, hh);
+        for (i = 0; i < NSNOW; i++) {                  /* Schnee (vor dem Gesicht) */
             int yy = snow[i].y - y0;
-            if (yy >= 0 && yy < hh) { cv_pset(snow[i].x, yy, C_WHITE); if (snow[i].s > 2) cv_pset(snow[i].x + 1, yy, RGB(180, 184, 196)); }
+            if (yy >= 0 && yy < hh) { cv_pset(snow[i].x, yy, gc(255, 255, 255)); if (snow[i].s > 2) cv_pset(snow[i].x + 1, yy, gc(180, 184, 196)); }
         }
-        /* das Logo oben */
-        if (band == 0) logo_draw(-8, RGB(236, 238, 244));
-        if (band == 2) {                               /* Pegel als dünne Linie ganz unten */
+        if (splash) {
+            logo_draw2(54 - y0, gc(236, 238, 244));
+            if (band == 2) {
+                static const char *const L1 = "DOCTOR HOBEL";
+                char v[24] = "VERSION ";
+                t_cat(v, FR_VERSION);
+                cv_text((240 - text_w(&FONT_S, L1)) / 2, 14, &FONT_S, L1, gc(220, 224, 232));
+                cv_text((240 - text_w(&FONT_XS, v)) / 2, 32, &FONT_XS, v, gc(120, 126, 140));
+            }
+        } else if (band == 2) {                        /* Pegel als dünne Linie ganz unten */
             int w = (int)(lvl * 240.0f);
-            cv_rect(0, 46, w > 240 ? 240 : w, 2, RGB(90, 96, 110));
+            cv_rect(0, 46, w > 240 ? 240 : w, 2, gc(90, 96, 110));
         }
         cv_blit(0, (uint32_t)y0);
     }
+}
+static void pic_draw(void)                       /* der Mood-Screen */
+{
+    uint32_t now = plat_ms();
+    int st = proj.par[P_STYLE] % EN_NSTYLES;
+    if (!ui.face_next) ui.face_next = now + 4000u + (uint32_t)lr(6000);
+    if (now >= ui.face_next || (en_st.crash_glow > 0.85f && now - ui.face_t > 9000u && lr(100) < 25)) {
+        ui.face_t = now;                                     /* ein Blitz: das Gesicht des Stils */
+        ui.face_next = now + 14000u + (uint32_t)lr(22000);
+    }
+    sc_gain = 256;
+    scene_draw(1 + st, ui.face_t ? flash_a(now - ui.face_t) : 0, 0);
+}
+/* der Splash: einblenden, zwei Blitze, nach 4,6 s ausblenden (eine Taste: sofort, schnell) */
+#define SPLASH_MS 4600u
+static void splash_draw(void)
+{
+    uint32_t now = plat_ms(), t = now - ui.splash_t0;
+    int g = t < 500u ? (int)(t * 256u / 500u) : 256, fa = 0;
+    if (ui.splash_fade_t) {
+        uint32_t f = now - ui.splash_fade_t;
+        g = f >= ui.splash_fade_len ? 0 : g * (int)(ui.splash_fade_len - f) / (int)ui.splash_fade_len;
+    }
+    if (t >= 1300u) fa = flash_a(t - 1300u);
+    if (t >= 3300u) fa = flash_a(t - 3300u) * 3 / 4;
+    sc_gain = g;
+    scene_draw(0, fa, 1);
+    sc_gain = 256;
+}
+
+/* ================================================================== der vorgemerkte Wechsel */
+/* PRESETS (Stil), ALGORITHM (Skala) und ein neuer Song (EDIT halten, Arrangeur) während der Wiedergabe: erst vormerken,
+ * nach 1,5 s ohne weiteres Drehen scharf schalten, die Engine wechselt am Wechselpunkt (Setup 2: Wechsel) auf der Eins. */
+static int pend_any(void) { return ui.pend_style >= 0 || ui.pend_scale >= 0 || ui.pend_new; }
+static void pend_clear(void) { ui.pend_style = -1; ui.pend_scale = -1; ui.pend_new = 0; ui.pend_armed = 0; }
+static void pend_cancel(void) { if (ui.pend_armed) en_switch_cancel(); pend_clear(); }
+static void pend_touch(void)             /* gewählt: (wieder) warten */
+{
+    if (ui.pend_armed) { en_switch_cancel(); ui.pend_armed = 0; }
+    ui.pend_t = plat_ms();
+    ui.redraw = 1;
+}
+static void pend_arm(void)
+{
+    int16_t t[P_NPARAMS];
+    int p, st = ui.pend_style;
+    for (p = 0; p < P_NPARAMS; p++) t[p] = proj.par[p];
+    if (st >= 0 && st != proj.par[P_STYLE] % EN_NSTYLES)
+        for (p = 0; p < P_NPARAMS; p++) if (!global_par(p)) t[p] = proj.slot[st][p];
+    if (st >= 0) t[P_STYLE] = (int16_t)st;
+    if (ui.pend_scale >= 0) t[P_SCALE] = (int16_t)ui.pend_scale;
+    for (p = 0; p < P_NPARAMS; p++) if (t[p] != proj.par[p]) en_stage(p, t[p]);
+    en_switch();
+    ui.pend_armed = 1;
+    ui.sw_total = 0;
+    ui.redraw = 1;
+}
+static void pend_done(void)              /* die Engine hat gewechselt: die Oberfläche übernimmt die Werte */
+{
+    if (ui.pend_style >= 0 && ui.pend_style != proj.par[P_STYLE] % EN_NSTYLES) project_style(ui.pend_style);
+    if (ui.pend_scale >= 0) { proj.par[P_SCALE] = (int16_t)ui.pend_scale; en_set(P_SCALE, ui.pend_scale); }
+    if (ui.pend_style >= 0 || ui.pend_scale >= 0) { ui.dirty = 1; ui_say(EN_STYLE_NAME[proj.par[P_STYLE] % EN_NSTYLES], EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]); }
+    else ui_say("NEUER SONG", "");
+    pend_clear();
 }
 
 /* ================================================================== Zeichnen */
@@ -384,6 +507,31 @@ static void draw_header(void)
     char t[40];
     uint32_t now = plat_ms();
     cv_begin(240, 28, C_BLACK);
+    if (pend_any()) {                                    /* vorgemerkt: was kommt, und der Countdown */
+        int st = ui.pend_style >= 0 ? ui.pend_style : proj.par[P_STYLE] % EN_NSTYLES;
+        int x = cv_text(6, 6, &FONT_B, ui.pend_new && ui.pend_style < 0 && ui.pend_scale < 0 ? "NEU" : EN_STYLE_SHORT[st], C_WHITE);
+        if (ui.pend_scale >= 0) x = cv_text(x + 6, 9, &FONT_S, EN_SCALE_NAME[ui.pend_scale % EN_NSCALES], C_HI);
+        else if (ui.pend_new && ui.pend_style < 0) x = cv_text(x + 6, 9, &FONT_S, "SONG", C_HI);
+        if (!ui.pend_armed) {                            /* noch am Wählen: der Balken füllt sich in 1,5 s */
+            uint32_t d = now - ui.pend_t;
+            int w = d >= 1500u ? 228 : (int)(d * 228u / 1500u);
+            cv_text(236 - text_w(&FONT_XS, "WAHL"), 9, &FONT_XS, "WAHL", C_GRAY);
+            cv_rect(6, 24, w, 2, C_DIM);
+        } else {                                         /* scharf: Schläge bis zum Wechsel */
+            char t[8];
+            int left = en_st.sw_left, beats = (left + 3) / 4, tot = ui.sw_total ? ui.sw_total : 1;
+            if (!en_st.playing) beats = 0;
+            t[0] = 0; t_int(t, beats);
+            int w = text_w(&FONT_B, t);
+            cv_text(236 - w, 5, &FONT_B, t, (beats <= 1 && (now / 120u & 1u)) ? C_WHITE : C_HI);
+            cv_text(236 - w - 6 - text_w(&FONT_XS, "IN"), 10, &FONT_XS, "IN", C_GRAY);
+            int done = tot - left; if (done < 0) done = 0;
+            cv_rect(6, 24, 228 * done / tot, 3, C_HI);
+        }
+        cv_rect(0, 27, 240, 1, C_LINE);
+        cv_blit(0, 0);
+        return;
+    }
     if (now < ui.msg_until) {
         int x = cv_text(6, 6, &FONT_B, ui.msg[0], C_WHITE);
         cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
@@ -468,7 +616,10 @@ static const char *chord_name(int rel, char *b)
     int pc = (rel + proj.par[P_ROOT]) % 12;
     b[0] = 0;
     t_cat(b, (const char *[]){"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}[pc]);
-    if (proj.par[P_MINOR]) t_cat(b, "m");
+    {
+        int q = en_chord_quality(rel);
+        t_cat(b, q == 2 ? "dim" : q == 0 ? "m" : "");
+    }
     return b;
 }
 
@@ -552,15 +703,6 @@ static void draw_album(void)
     cv_blit(0, 124);
 }
 
-/* das Drum-Raster des Feels jetzt (wie die Engine es spielt) */
-static void feel_rows(int feel, uint16_t *k, uint16_t *s, uint16_t *c)
-{
-    static const uint16_t K[FE_N] = {0, 0x5555, 0x1111, 0x4141, 0xFFFF, 0x0001, 0x0101};
-    static const uint16_t S[FE_N] = {0, 0xAAAA, 0x4444, 0x1010, 0x1010, 0x0100, 0x1010};
-    static const uint16_t C[FE_N] = {0, 0x5555, 0x5555, 0x5555, 0x1111, 0x1111, 0x5555};
-    *k = K[feel % FE_N]; *s = S[feel % FE_N]; *c = C[feel % FE_N];
-}
-
 static void draw_page(void)
 {
     int p0 = PAGE_PAR[ui.view][0], i;
@@ -571,18 +713,24 @@ static void draw_page(void)
     case V_DRUM: case V_DRUM2: {
         uint16_t k, s, c;
         static const char *const RN[3] = {"Becken", "Snare", "Kick"};
-        feel_rows(en_st.feel, &k, &s, &c);
-        int cur = (int)(en_st.beat_frac * 16.0f) & 15;
+        int bl = en_st.blen >= 12 && en_st.blen <= 16 ? en_st.blen : 16;
+        en_drum_rows(en_st.feel, en_st.meter, &k, &s, &c);
+        int cur = (int)(en_st.beat_frac * (float)bl);
+        if (cur >= bl) cur = bl - 1;
         for (i = 0; i < 3; i++) {
             uint16_t row = i == 0 ? c : i == 1 ? s : k;
             int st;
             cv_text(6, 28 + i * 20, &FONT_XS, RN[i], C_GRAY);
-            for (st = 0; st < 16; st++) {
+            for (st = 0; st < bl; st++) {
                 int x = 52 + st * 11, on = row >> st & 1u;
                 cv_rect(x, 30 + i * 20, 9, 12, on ? (st == cur ? C_WHITE : C_HI) : (st == cur ? C_DIM : C_LINE));
             }
         }
-        cv_text(160, 4, &FONT_XS, EN_FEEL_NAME[en_st.feel % FE_N], C_WHITE);
+        {
+            static const char *const MN[4] = {"4/4", "3/4", "6/8", "7/8"};
+            cv_text(160, 4, &FONT_XS, EN_FEEL_NAME[en_st.feel % FE_N], C_WHITE);
+            cv_text(214, 4, &FONT_XS, MN[en_st.meter & 3], C_GRAY);
+        }
         break;
     }
     case V_GTR: case V_GTR2: case V_PLAY: {
@@ -732,11 +880,12 @@ static void view_set(int v)
 {
     if (v != V_PIC && v != V_FX && v != V_GUIDE) ui.last_main = v;
     if (ui.view == V_PIC && v != V_PIC) lcd_fill(0, 0, 240, 240, C_BLACK);
+    if (v == V_PIC && ui.view != V_PIC) { ui.face_t = 0; ui.face_next = 0; ui.pic_from = ui.view; }
     ui.view = v;
     ui.knob_hi_par = UP_NONE;
     ui.redraw = 1;
 }
-static int is_fx_mode(void) { return ui.view == V_FX || (ui.btn >> B_FX & 1u); }
+static int is_fx_mode(void) { return ui.view == V_FX || (ui.view == V_PIC && ui.pic_from == V_FX) || (ui.btn >> B_FX & 1u); }
 
 /* Arrangeur: weiße Tasten = Songteile, dann Weiter, Bann, neuer Song */
 static int arr_action(int k)
@@ -749,6 +898,7 @@ static int arr_action(int k)
 
 static void new_song(void)
 {
+    if (en_st.playing) { ui.pend_new = 1; pend_touch(); ui.pend_t = plat_ms() - 1500u; return; }   /* zur Eins, ohne Wartezeit */
     en_new_song(0);
     ui_say("NEUER SONG", "");
 }
@@ -818,11 +968,14 @@ static void input(void)
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
         int down = (btn & bit) && !(ui.btn & bit), up = !(btn & bit) && (ui.btn & bit);
-        if (ui.view == V_PIC && down) { view_set(k == B_HOME ? V_SONG : ui.last_main); ui.btn = btn; return; }   /* HOME: zurück zum Song */
+        if (ui.view == V_PIC && down && k != B_PLAY && k != B_REC) {           /* Mood-Screen: eine Taste holt die Seite (HOME: Song) */
+            view_set(k == B_HOME ? V_SONG : ui.pic_from == V_FX ? V_FX : ui.last_main); ui.btn = btn; return;
+        }
+        if (ui.view == V_PIC && down) view_set(ui.pic_from == V_FX ? V_FX : ui.last_main);   /* PLAY, REC: wirken gleich */
         if (down) {
             switch (k) {
             case B_PLAY:
-                if (!en_st.playing && now - ui.stop_t < 1500u) { ui_say("AUS", ""); }   /* zweiter STOP nach dem Schluss: bleibt aus */
+                if (!en_st.playing && ui.stop_t && now - ui.stop_t < 1500u) { ui_say("AUS", ""); }   /* zweiter STOP nach dem Schluss: bleibt aus */
                 else if (!en_st.playing) { en_play(1); ui_say("SPIELT", ""); }
                 else if (!en_st.stopping) { en_play(0); ui.stop_t = now; ui_say("ENDE", "AM TAKTENDE"); }
                 else { en_play(0); ui.stop_t = now; ui_say("AUS", "SOFORT"); }
@@ -855,7 +1008,7 @@ static void input(void)
             if (k == B_EDIT && ui.edit_t) {
                 if (ui.view == V_ALBUM) {                     /* Album: den gemerkten Song laden */
                     fav_t *f = &riffs_store.fav[ui.fav_slot];
-                    if (f->used) { project_style(f->style); en_new_song(f->seed); ui_say("GELADEN", ""); }
+                    if (f->used) { pend_cancel(); project_style(f->style); en_new_song(f->seed); ui_say("GELADEN", ""); }
                     else ui_say("FACH LEER", "");
                 } else { en_bann(!en_st.bann); ui_say("BANN", en_st.bann ? "AUS" : "AN: DER TEIL BLEIBT"); }
                 ui.edit_t = 0;
@@ -887,7 +1040,7 @@ static void input(void)
     for (k = 0; k < NE; k++) {
         if ((e = plat_enc((int)k)) == 0) continue;
         ui.touch_t = now;
-        if (ui.view == V_PIC) view_set(ui.last_main);
+        if (ui.view == V_PIC) view_set(ui.pic_from == V_FX ? V_FX : ui.last_main);
         if (k == EN_SELECT) {
             if (btn >> B_HOME & 1u) {                        /* HOME halten: Tempo */
                 par_set(P_TEMPO, proj.par[P_TEMPO] + e * (now - ui.enc_t[0] < 60u ? 5 : 1));
@@ -900,17 +1053,30 @@ static void input(void)
                 view_set(PAGE_ORDER[cur]);
             }
         } else if (k == EN_ALGO) {
-            par_set(P_SCALE, proj.par[P_SCALE] + (e > 0 ? 1 : -1));
-            ui_say("SKALA", EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]);
-            ui.style_t = now;                                /* der nächste Song nimmt sie */
+            if (en_st.playing) {                             /* vormerken */
+                int base = ui.pend_scale >= 0 ? ui.pend_scale : ui.pend_style >= 0 && ui.pend_style != proj.par[P_STYLE] % EN_NSTYLES
+                                                                 ? proj.slot[ui.pend_style][P_SCALE] : proj.par[P_SCALE];
+                ui.pend_scale = ((base + (e > 0 ? 1 : -1)) % EN_NSCALES + EN_NSCALES) % EN_NSCALES;
+                pend_touch();
+            } else {
+                par_set(P_SCALE, proj.par[P_SCALE] + (e > 0 ? 1 : -1));
+                ui_say("SKALA", EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]);
+                ui.style_t = now;                            /* der nächste Song nimmt sie */
+            }
         } else if (k == EN_PRESET) {
-            project_style(proj.par[P_STYLE] + (e > 0 ? 1 : -1));
-            ui.dirty = 1;
-            ui_say("STIL", EN_STYLE_NAME[proj.par[P_STYLE] % EN_NSTYLES]);
-            ui.style_t = now;
+            if (en_st.playing) {
+                int base = ui.pend_style >= 0 ? ui.pend_style : proj.par[P_STYLE] % EN_NSTYLES;
+                ui.pend_style = ((base + (e > 0 ? 1 : -1)) % EN_NSTYLES + EN_NSTYLES) % EN_NSTYLES;
+                pend_touch();
+            } else {
+                project_style(proj.par[P_STYLE] + (e > 0 ? 1 : -1));
+                ui.dirty = 1;
+                ui_say("STIL", EN_STYLE_NAME[proj.par[P_STYLE] % EN_NSTYLES]);
+                ui.style_t = now;
+            }
         } else knob_turn((int)k - EN_K1, e);
     }
-    if (ui.style_t && now - ui.style_t > 600u) { ui.style_t = 0; en_new_song(0); }
+    if (ui.style_t && now - ui.style_t > 1500u) { ui.style_t = 0; en_new_song(0); }
     ui.keys = keys;
     ui.btn = btn;
 }
@@ -931,8 +1097,7 @@ static void lights(void)
         for (k = 0; k < NKEYS; k++) if (arr_action((int)k) >= 0) kd |= 1u << k;
         if (en_st.part_next != 0xFF) for (k = 0; k < NKEYS; k++) if (arr_action((int)k) == en_st.part_next) kl |= 1u << k;
     } else {                                                 /* die Skala auf der Tonart */
-        static const uint16_t MASK[EN_NSCALES] = {0x5AB, 0x5AD, 0x9AD, 0x5B3, 0x56B, 0x6AD, 0x5DB};
-        uint16_t m = MASK[proj.par[P_SCALE] % EN_NSCALES];
+        uint16_t m = en_scale_mask(proj.par[P_SCALE]);
         for (k = 0; k < NKEYS; k++) {
             int pc = ((53 + (int)k) - proj.par[P_ROOT]) % 12;
             if (pc < 0) pc += 12;
@@ -951,19 +1116,53 @@ void ui_init(void)
     ui.knob_hi_par = UP_NONE;
     ui.touch_t = plat_ms();
     ui.hp = -1;
+    pend_clear();
+    ui.sw_seen = en_st.sw_count;
+    ui.splash = 1;
+    ui.splash_t0 = plat_ms();
     pic_init();
+    logo_make("FROST", 0x46524F53u);
     lcd_fill(0, 0, 240, 240, C_BLACK);
     palette_set(4);                                          /* MONO: Black Metal ist schwarzweiß */
     ui.redraw = 1;
 }
 
-void ui_input_only(void) { input(); }
+static void splash_input(void);
+void ui_input_only(void) { if (ui.splash) splash_input(); else input(); }
+
+/* der Splash: jede Taste, jeder Regler blendet ihn schnell aus (und tut sonst nichts) */
+static void splash_input(void)
+{
+    uint32_t btn = plat_buttons(), keys = plat_keys(), now = plat_ms(), k;
+    int any = (btn & ~ui.btn) || (keys & ~ui.keys);
+    for (k = 0; k < NE; k++) if (plat_enc((int)k)) any = 1;
+    if (any && (!ui.splash_fade_t || ui.splash_fade_len > 300u)) {
+        uint32_t f = ui.splash_fade_t ? now - ui.splash_fade_t : 0;
+        if (!ui.splash_fade_t || f < ui.splash_fade_len - 300u) { ui.splash_fade_t = now; ui.splash_fade_len = 300u; }
+    }
+    ui.btn = btn; ui.keys = keys;
+    ui.fx_used = 1;                                          /* (FX loslassen nach dem Splash: keine Seite) */
+}
 
 void ui_frame(void)
 {
     uint32_t now = plat_ms();
     static uint32_t last_steps, last_fx, last_part;
+    if (ui.splash) {
+        splash_input();
+        now = plat_ms();
+        if (!ui.splash_fade_t && now - ui.splash_t0 >= SPLASH_MS) { ui.splash_fade_t = now; ui.splash_fade_len = 900u; }
+        if (ui.splash_fade_t && now - ui.splash_fade_t >= ui.splash_fade_len) {
+            ui.splash = 0;
+            logo_seed = 0xFFFFFFFFu;                         /* (das Logo gehört wieder dem Song) */
+            lcd_fill(0, 0, 240, 240, C_BLACK);
+            ui.view = V_SONG; ui.redraw = 1; ui.touch_t = now;
+        } else if (now - ui.last_draw >= 40u) { ui.last_draw = now; splash_draw(); }
+        lights();
+        return;
+    }
     input();
+    now = plat_ms();                                         /* (nach der Eingabe: touch_t darf nicht in der Zukunft liegen) */
     if (ann_on()) ann_tick(now);
     en_cpu((int)plat_cpu_pct());
     /* Kopfhörer: der Lautsprecher-Modus */
@@ -984,10 +1183,18 @@ void ui_frame(void)
             ui_say("RIFF GESPEICHERT", t);
         }
     }
-    /* das Bild kommt nach einer Weile ohne Berührung */
-    if (proj.pic_after && ui.view != V_PIC) {
-        static const uint32_t AFTER[4] = {0, 30000u, 60000u, 180000u};
-        if (now - ui.touch_t > AFTER[proj.pic_after & 3]) view_set(V_PIC);
+    /* der vorgemerkte Wechsel: nach 1,5 s Ruhe scharf, nach dem Wechsel die Werte übernehmen */
+    if (pend_any() && !ui.pend_armed && (int32_t)(now - ui.pend_t) >= 1500) pend_arm();
+    if (ui.pend_armed) {
+        if (!ui.sw_total && en_st.sw_left) ui.sw_total = en_st.sw_left;
+        ui.redraw = 1;
+    }
+    if (en_st.sw_count != ui.sw_seen) { ui.sw_seen = en_st.sw_count; if (pend_any()) pend_done(); }
+    if (pend_any() && ui.view == V_PIC) view_set(ui.last_main);
+    /* der Mood-Screen kommt nach einer Weile ohne Berührung (nicht in der Anleitung, nicht bei einer Wahl) */
+    if (proj.pic_after && ui.view != V_PIC && ui.view != V_GUIDE && !pend_any()) {
+        static const uint32_t AFTER[5] = {0, 10000u, 30000u, 60000u, 180000u};
+        if ((int32_t)(now - ui.touch_t) > (int32_t)AFTER[proj.pic_after % 5]) view_set(V_PIC);
     }
     if (ui.msg_until && now >= ui.msg_until) { ui.msg_until = 0; ui.redraw = 1; }
     if (en_st.stopping) ui.redraw = 1;

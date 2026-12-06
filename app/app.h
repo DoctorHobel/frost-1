@@ -14,14 +14,14 @@
 #ifdef APP_VERSION
 #define FR_VERSION APP_VERSION
 #else
-#define FR_VERSION "DEV"
+#define FR_VERSION "0.2-DEV"
 #endif
 
 /* der Speicher: die Einstellungen, die Kalibrierung des Panels (der Plattform), die eigenen Riffs und Favoriten */
 enum { OBJ_PROJ, OBJ_PANEL, OBJ_RIFFS, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
 #define PROJ_MAGIC 0x3154524Fu           /* "ORT1" */
-#define PROJ_FORMAT 1u
+#define PROJ_FORMAT 2u                  /* 2: Stilprofile (Tonart je Stil, neue Rezepte) */
 #define RIFFS_MAGIC 0x31464952u          /* "RIF1" */
 #define NFAV 8
 
@@ -29,7 +29,7 @@ typedef struct {
     uint32_t magic, format;
     int16_t par[P_NPARAMS];              /* der Stil, wie er jetzt spielt */
     int16_t slot[EN_NSTYLES][P_NPARAMS]; /* jeder Stil, wie man ihn verlassen hat */
-    uint8_t pic_after;                   /* das Bild kommt nach: 0 nie, 1 30 s, 2 1 min, 3 3 min */
+    uint8_t pic_after;                   /* der Mood-Screen kommt nach: 0 nie, 1 10 s, 2 30 s, 3 1 min, 4 3 min */
     uint8_t leds;                        /* Lichter: 0 aus, 1 an */
     uint8_t rsv[14];
 } project_t;
