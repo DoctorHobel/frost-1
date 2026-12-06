@@ -354,21 +354,20 @@ static void pic_init(void)
         }
     }
 }
-/* ein Gesicht in das Band (Zeilen y0 .. y0+hh), über das, was schon da ist: a 0..256 */
+/* eine Figur in das Band (Zeilen y0 .. y0+hh), über das, was schon da ist: a 0..256 (4 Bit je Pixel, 0 durchsichtig) */
 static void face_band(int fi, int a, int fx, int fy, int y0, int hh)
 {
-    static const int16_t V[4] = {0, 4, 118, 236};
     int y, x;
     if (a <= 0 || fi < 0 || fi >= FACE_N) return;
     for (y = 0; y < hh; y++) {
         int fyy = y0 + y - fy;
         if (fyy < 0 || fyy >= FACE_H) continue;
         for (x = 0; x < FACE_W; x++) {
-            int q = FACES[fi][fyy][x >> 2] >> ((x & 3) * 2) & 3, sx = fx + x;
+            int q = FACES[fi][fyy][x >> 1] >> ((x & 1) * 4) & 15, sx = fx + x;
             if (!q || (unsigned)sx >= 240u) continue;
             uint16_t c = swap16(cv_px[y * 240 + sx]);
-            int br = (c >> 11) << 3, bg = ((c >> 5) & 63) << 2, bb = (c & 31) << 3, v = V[q] * sc_gain >> 8;
-            int r = br + ((v - br) * a >> 8), g = bg + ((v - bg) * a >> 8), b = bb + ((v + (q == 3 ? 6 : 0) - bb) * a >> 8);
+            int br = (c >> 11) << 3, bg = ((c >> 5) & 63) << 2, bb = (c & 31) << 3, v = ((q - 1) * 255 / 14) * sc_gain >> 8;
+            int r = br + ((v - br) * a >> 8), g = bg + ((v - bg) * a >> 8), b = bb + ((v + (q > 12 ? 6 : 0) - bb) * a >> 8);
             cv_pset(sx, y, RGB(r < 0 ? 0 : r > 255 ? 255 : r, g < 0 ? 0 : g > 255 ? 255 : g, b < 0 ? 0 : b > 255 ? 255 : b));
         }
     }
@@ -416,7 +415,7 @@ static void scene_draw(int face, int fa, int splash)
                 else if (yy >= r) cv_pset(x, y, gc(22, 26, 36));
             }
         }
-        if (face >= 0) face_band(face, fa, 64, splash ? 58 : 44, y0, hh);
+        if (face >= 0) face_band(face, fa, (240 - FACE_W) / 2, 240 - FACE_H, y0, hh);   /* die Figur steht unten in der Mitte */
         for (i = 0; i < NSNOW; i++) {                  /* Schnee (vor dem Gesicht) */
             int yy = snow[i].y - y0;
             if (yy >= 0 && yy < hh) { cv_pset(snow[i].x, yy, gc(255, 255, 255)); if (snow[i].s > 2) cv_pset(snow[i].x + 1, yy, gc(180, 184, 196)); }
