@@ -923,9 +923,9 @@ static int arr_action(int k)
     return -1;
 }
 
-static void new_song(void)
+static void new_song(void)                   /* EDIT gehalten, Arrangeur: sofort (ein vorgemerkter Wechsel verfällt) */
 {
-    if (en_st.playing) { ui.pend_new = 1; pend_touch(); ui.pend_t = plat_ms() - 1500u; return; }   /* zur Eins, ohne Wartezeit */
+    pend_cancel();
     en_new_song(0);
     ui_say("NEUER SONG", "");
 }

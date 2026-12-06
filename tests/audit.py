@@ -347,6 +347,8 @@ d, log = run("custom_scale", START + ['tap ARP', 'turn K1 3', 'wait 200', 'expec
 finding("Skala", "FAIL" not in log, "Custom-Skala per Tasten: schalten, Grundton bleibt, mind. 3 Toene, Custom ueber ALGORITHM, Speichern, alter Stand, Rezept",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
 finding("Skala", "white ++++++#++++++#++" in log, "Skala-Modus: Grundton hell, Skalentoene mittel, uebrige dunkel", log[log.find("leds:"):][:80] if "leds:" in log else "keine Lichter")
+d, log = run("edit_new", ["wait 9000", "expect part 1", "press EDIT", "wait 1150", "release EDIT", "wait 30", "expect pending 0", "expect part 0"])
+finding("Bedienung", "FAIL" not in log, "EDIT gehalten: neuer Song sofort (nicht vorgemerkt)", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 d, log = run("persist", ["wait 3000", "turn PRESET 2 150", "wait 4500", "spin K1 5", "tap SAVE", "wait 500", "reboot", "wait 2000",
                          "expect style 2", "expect dirty 0"])
 finding("Speichern", "FAIL" not in log, "SAVE + Neustart: Stil bleibt", "ok" if "FAIL" not in log else log[-200:])
