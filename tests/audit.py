@@ -341,6 +341,12 @@ finding("Effekte", "FAIL" not in log, "Schrei + Growl eingerastet und geloest, C
 d, log = run("home_cycle", ["wait 2000", "tap ENV", "tap HOME", "expect view 0", "tap HOME", "expect view 1", "tap HOME", "expect view 2",
                              "tap HOME", "expect view 0", "tap HOME", "tap HOME", "tap HOME", "expect view 0"])
 finding("Bedienung", "FAIL" not in log, "HOME: Song -> Album -> Bild -> Song, aus dem Bild zurueck zum Song", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
+# Custom-Skala: Tasten-Modus Skala, Grundton-Schutz, mindestens 3 Toene, ALGORITHM bis Custom, SAVE + Neustart,
+# Speicherstand von 0.1-beta, SAVE gehalten = Rezept
+d, log = run("custom_scale", START + ['tap ARP', 'turn K1 3', 'wait 200', 'expect keysmode 3', 'expect scale 0', 'expect cmask 1451', 'tapkey 13', 'wait 100', 'expect scale 9', 'expect cmask 1455', 'shot play_scale.png', 'tapkey 11', 'wait 100', 'expect cmask 1455', 'shot root_msg.png', 'leds', 'tapkey 13', 'tapkey 12', 'tapkey 14', 'tapkey 16', 'tapkey 18', 'tapkey 19', 'wait 100', 'expect cmask 1281', 'tapkey 21', 'wait 100', 'expect cmask 1281', 'shot min3.png', 'tap HOME', 'wait 300', 'shot song_custom.png', 'turn ALGO -9', 'wait 200', 'expect scale 0', 'turn ALGO 12', 'wait 200', 'expect scale 9', 'expect cmask 1281', 'tap SAVE', 'wait 300', 'reboot', 'wait 300', 'tap HOME', 'wait 600', 'expect scale 9', 'expect cmask 1281', 'expect migrate_v1 1', 'press SAVE', 'wait 1700', 'release SAVE', 'wait 200', 'expect scale 0', 'expect cmask 1451'], prelude=False)
+finding("Skala", "FAIL" not in log, "Custom-Skala per Tasten: schalten, Grundton bleibt, mind. 3 Toene, Custom ueber ALGORITHM, Speichern, alter Stand, Rezept",
+        "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
+finding("Skala", "white ++++++#++++++#++" in log, "Skala-Modus: Grundton hell, Skalentoene mittel, uebrige dunkel", log[log.find("leds:"):][:80] if "leds:" in log else "keine Lichter")
 d, log = run("persist", ["wait 3000", "turn PRESET 2 150", "wait 4500", "spin K1 5", "tap SAVE", "wait 500", "reboot", "wait 2000",
                          "expect style 2", "expect dirty 0"])
 finding("Speichern", "FAIL" not in log, "SAVE + Neustart: Stil bleibt", "ok" if "FAIL" not in log else log[-200:])

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* FROST-1: Einzeltests der Engine, die im dichten Mix schwer messbar sind (Tonhöhe, Noten der Effekte).
  *   cc -O2 -DEN_HOST -Iapp/dsp -Ibase/include -o unit tests/unit.c -lm && ./unit */
+#include <string.h>
 #include "../app/dsp/frost.c"
 #include <stdio.h>
 static int fails;
@@ -141,6 +142,66 @@ static void theory_tests(void)
         check(n + 3 == bars + 1, t);                         /* (der erste Aufruf ist Schritt 0) */
         en_switch_cancel(); do_cmds();
         playing = 0; par[P_SWITCH] = 0;
+    }
+    /* die Custom-Skala */
+    {
+        uint16_t m, m2;
+        int r1, r2, r3, bad = 0, sd2, pcs_ok = 1;
+        r1 = en_scale_toggle(0x5AB, 2, &m);                    /* Phrygisch + große Sekunde */
+        check(r1 == 0 && m == (0x5AB | 4), "Custom: Ton einschalten");
+        r1 = en_scale_toggle(m, 2, &m2);
+        check(r1 == 0 && m2 == 0x5AB, "Custom: Ton ausschalten");
+        r2 = en_scale_toggle(0x5AB, 0, &m);
+        check(r2 == 1 && m == 0x5AB, "Custom: der Grundton laesst sich nicht abschalten");
+        r3 = en_scale_toggle(0x091, 4, &m);                    /* 0 4 7: nur noch drei Töne */
+        check(r3 == 2 && m == 0x091, "Custom: mindestens 3 Toene bleiben an");
+        r3 = en_scale_toggle(0x091, 2, &m);
+        check(r3 == 0 && m == 0x095, "Custom: bei 3 Toenen darf einer dazu");
+        check(PARAMS[P_SCALE].hi == SC_CUSTOM && !strcmp(EN_SCALE_NAME[SC_CUSTOM], "Custom"), "Custom: ALGORITHM erreicht Custom (letzter Wert)");
+        par[P_CMASK] = 0x0A1; par[P_SCALE] = SC_CUSTOM;
+        check(en_scale_mask(SC_CUSTOM) == 0x0A1, "Custom: die Maske speist die Skala");
+        {
+            int16_t q[P_NPARAMS];
+            en_style_recipe(ST_GAZE, q);
+            check(q[P_CMASK] == (int16_t)SCALE_MASK[q[P_SCALE]], "Custom: Rezept setzt die Maske der Stil-Skala");
+        }
+        /* ohne Terz: Powerchord (0 5 7), mit Moll-Zwang trotzdem Moll */
+        style_set(ST_RAW); par[P_SCALE] = SC_CUSTOM; par[P_CMASK] = 0x0A1; par[P_MINOR] = 0;
+        compose(5u);
+        check(third_of(0) == 0 && en_chord_quality(0) == 3, "Custom ohne Terz: Powerchord");
+        par[P_MINOR] = 1;
+        check(third_of(0) == 3, "Custom ohne Terz, Moll-Zwang an: Moll");
+        par[P_MINOR] = 0;
+        for (st = 0; st < EN_NSTYLES; st++) {                  /* drei Töne in jedem Stil: alle Riffs bauen sauber */
+            style_set(st); par[P_SCALE] = SC_CUSTOM; par[P_CMASK] = 0x0A1;
+            for (sd2 = 1; sd2 <= 30; sd2++) {
+                compose((uint32_t)sd2 * 101u);
+                for (i = 0; i < R_N; i++)
+                    for (s = 0; s < riffs[i].bars * riff_blen(&riffs[i]); s++)
+                        for (k = 0; k < 3; k++) if (riffs[i].n[s][k] < -2 || riffs[i].n[s][k] > 60) { if (!bad) printf("  (Stil %d Riff %d Art %d: %d)\n", st, i, riffs[i].kind, riffs[i].n[s][k]); bad++; }
+                for (s = 0; s < riffs[R_B].bars * riff_blen(&riffs[R_B]); s++)   /* der Pedalton: Melodie aus der Skala */
+                    if (riffs[R_B].kind == RK_PEDAL && riffs[R_B].n[s][1] >= 0 && !((0x0A1 >> (riffs[R_B].n[s][1] % 12)) & 1)) pcs_ok = 0;
+            }
+        }
+        check(!bad, "Custom mit 3 Toenen: alle Riffs in allen Stilen gueltig");
+        check(pcs_ok, "Custom mit 3 Toenen: Pedalton-Melodie nur aus Skalentoenen");
+        /* Wirkung ab dem nächsten Teil: dieselbe Songform, neue Riffs */
+        {
+            int np, typ0, b0, chg = 0, steps = 0, at_bar0 = 1;
+            uint16_t before;
+            style_set(ST_RAW); par[P_SWITCH] = 0;
+            song_start(4242u); playing = 1;
+            np = nparts; typ0 = parts[1].type; b0 = parts[1].bars;
+            for (i = 0; i < 5; i++) on_step();
+            before = cur_mask;
+            par[P_SCALE] = SC_CUSTOM; par[P_CMASK] = 0x0A1;
+            on_step();
+            check(cur_mask == before, "Custom: kein Sprung mitten im Teil");
+            while (steps < 3000 && !chg) { on_step(); steps++; if (cur_mask != before) { chg = 1; at_bar0 = bar_i == 0 && step_i == 0; } }
+            check(chg && at_bar0 && part_i == 1, "Custom: neue Skala ab dem naechsten Songteil");
+            check(nparts == np && parts[1].type == typ0 && parts[1].bars == b0, "Custom: die Songform bleibt (kein neuer Song)");
+            playing = 0;
+        }
     }
     /* jeder Stil klingt ohne NaN */
     for (st = 0; st < EN_NSTYLES; st++) {

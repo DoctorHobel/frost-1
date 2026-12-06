@@ -19,7 +19,7 @@ const char *const EN_STYLE_NAME[EN_NSTYLES] = {"Raw", "Atmospheric", "Depressive
                                                "Blackgaze", "Dissonant", "War", "Nachtwache"};
 const char *const EN_STYLE_SHORT[EN_NSTYLES] = {"RAW", "ATMO", "DSBM", "SYMPH", "GAZE", "DISSO", "WAR", "NACHT"};
 const char *const EN_SCALE_NAME[EN_NSCALES] = {"Phrygisch", "Aeolisch", "Harm. Moll", "Phryg.-Dom.",
-                                               "Lokrisch", "Dorisch", "Dissonant", "Dur", "Lydisch"};
+                                               "Lokrisch", "Dorisch", "Dissonant", "Dur", "Lydisch", "Custom"};
 static const uint16_t SCALE_MASK[EN_NSCALES] = {
     0x5AB,   /* 0 1 3 5 7 8 10 */
     0x5AD,   /* 0 2 3 5 7 8 10 */
@@ -30,8 +30,25 @@ static const uint16_t SCALE_MASK[EN_NSCALES] = {
     0x5DB,   /* 0 1 3 4 6 7 8 10 */
     0xAB5,   /* 0 2 4 5 7 9 11 (Blackgaze) */
     0xAD5,   /* 0 2 4 6 7 9 11 (Blackgaze, schwebend) */
+    0x5AB,   /* Custom: (Platzhalter, die Maske ist P_CMASK) */
 };
-uint16_t en_scale_mask(int sc) { return SCALE_MASK[(unsigned)sc % EN_NSCALES]; }
+static volatile int16_t par[P_NPARAMS];
+uint16_t en_scale_mask(int sc)
+{
+    sc = (int)((unsigned)sc % EN_NSCALES);
+    return sc == SC_CUSTOM ? (uint16_t)((par[P_CMASK] & 0xFFF) | 1u) : SCALE_MASK[sc];
+}
+int en_popcount12(uint16_t m) { int n = 0, i; for (i = 0; i < 12; i++) n += m >> i & 1u; return n; }
+int en_scale_toggle(uint16_t mask, int pc, uint16_t *out)
+{
+    pc = ((pc % 12) + 12) % 12;
+    mask = (uint16_t)((mask & 0xFFF) | 1u);
+    *out = mask;
+    if (pc == 0) return 1;
+    if ((mask >> pc & 1u) && en_popcount12(mask) <= 3) return 2;
+    *out = (uint16_t)(mask ^ (1u << pc));
+    return 0;
+}
 const char *const EN_PART_NAME[PT_N] = {"Intro", "Riff A", "Riff B", "Riff C", "Bridge", "Hoehepunkt", "Outro"};
 const char *const EN_PART_SHORT[PT_N] = {"IN", "A", "B", "C", "BR", "HP", "OUT"};
 const char *const EN_FEEL_NAME[FE_N] = {"STILLE", "BLAST", "SKANK", "D-BEAT", "DOUBLE", "HALFTIME", "MID"};
@@ -66,7 +83,7 @@ static const en_param_t PARAMS[P_NPARAMS] = {
     {"Tasten", 0, KEYS_N - 1, 0}, {"Voicing", 0, VO_N - 1, 0}, {"Raster", 0, 3, 1}, {"Eigene", 0, 100, 50},
     {"Rec-Takte", 0, 1, 1},
     {"FX-Pegel", 0, 100, 70}, {"Auto-FX", 0, 100, 20}, {"Stimmen", 0, 100, 70}, {"FX-Hall", 0, 100, 50},
-    {"Reise", 0, 3, 2}, {"Lautspr.", 0, 2, 0}, {"Schlaf", 0, 3, 0}, {"Wechsel", 0, 2, 0},
+    {"Reise", 0, 3, 2}, {"Lautspr.", 0, 2, 0}, {"Schlaf", 0, 3, 0}, {"Wechsel", 0, 2, 0}, {"Maske", 1, 4095, 0x5AB},
 };
 const en_param_t *en_param_info(int i) { return &PARAMS[i < 0 ? 0 : i >= P_NPARAMS ? P_NPARAMS - 1 : i]; }
 
@@ -83,7 +100,7 @@ static void s_int(char *d, int v, const char *unit)
 }
 void en_param_text(int i, int v, char *b)
 {
-    static const char *const KEYSN[KEYS_N] = {"Halten", "Lead", "Arrangeur"};
+    static const char *const KEYSN[KEYS_N] = {"Halten", "Lead", "Arrangeur", "Skala"};
     static const char *const VON[VO_N] = {"Power", "Moll", "Offen", "Exakt"};
     static const char *const RATEN[4] = {"8tel", "16tel", "Sextol", "32tel"};
     static const char *const TUNEN[4] = {"E", "D", "C", "B"};
@@ -146,10 +163,10 @@ void en_style_recipe(int st, int16_t *p)
         p[P_TEMPO] = 66; p[P_KVLT] = 30; p[P_SCALE] = 5; p[P_MINOR] = 0; p[P_ROOT] = 9; p[P_RAGE] = 0; p[P_LEAD] = 50; p[P_REV] = 85;
         p[P_SIZE] = 95; p[P_ATMO] = 100; p[P_WIND] = 60; p[P_GLVL] = 70; p[P_GAIN] = 35; p[P_DLVL] = 0; p[P_TREM] = 0; break;
     }
+    p[P_CMASK] = (int16_t)SCALE_MASK[p[P_SCALE] % SC_CUSTOM];   /* Custom beginnt als die Skala des Stils */
 }
 
 /* ================================================================== Zustand, Befehle */
-static volatile int16_t par[P_NPARAMS];
 volatile en_state_t en_st;
 en_riff_t en_own[EN_NOWN];
 volatile uint8_t en_own_new;
@@ -690,21 +707,22 @@ static const uint8_t NPROG[EN_NSTYLES] = {8, 6, 6, 6, 6, 6, 6, 6};
 static const uint8_t METER_W[EN_NSTYLES][4] = {{10, 0, 0, 0}, {3, 1, 6, 0}, {3, 4, 3, 0}, {7, 2, 1, 0},
                                                {7, 0, 3, 0}, {3, 2, 0, 5}, {10, 0, 0, 0}, {4, 4, 2, 0}};
 
-static int in_scale(int r) { r %= 12; if (r < 0) r += 12; return (SCALE_MASK[par[P_SCALE] % EN_NSCALES] >> r) & 1u; }
-static int third_of(int r)
+static uint16_t cur_mask = 0x5AB;        /* die Skala, mit der die Riffs gebaut sind (neu ab dem nächsten Teil) */
+static int in_scale(int r) { r %= 12; if (r < 0) r += 12; return (cur_mask >> r) & 1u; }
+static int third_of(int r)               /* 3 Moll, 4 Dur, 0 keine Terz in der Skala: Powerchord */
 {
     if (par[P_MINOR]) return 3;
-    return in_scale(r + 3) ? 3 : 4;
+    return in_scale(r + 3) ? 3 : in_scale(r + 4) ? 4 : 0;
 }
 static int fifth_of(int r)
 {
     if (par[P_MINOR]) return 7;
     return in_scale(r + 7) ? 7 : in_scale(r + 6) ? 6 : 7;        /* vermindert, wo die Skala es will (ii°, vii°) */
 }
-int en_chord_quality(int rel)             /* 0 Moll, 1 Dur, 2 vermindert: wie die Engine den Akkord spielt */
+int en_chord_quality(int rel)             /* 0 Moll, 1 Dur, 2 vermindert, 3 Powerchord: wie die Engine den Akkord spielt */
 {
     int th = third_of(rel), fi = fifth_of(rel);
-    return fi == 6 ? 2 : th == 4 ? 1 : 0;
+    return th == 0 ? 3 : fi == 6 ? 2 : th == 4 ? 1 : 0;
 }
 static int wpick(const uint8_t *w, int n)
 {
@@ -791,6 +809,7 @@ static void gen_chord_riff(riff_t *R, int meter)
 static void gen_pedal_riff(riff_t *R, int meter)
 {
     int sn[32], n = scale_list(12, 29, sn), cell[8], i, idx, blen = METER_BLEN[meter];
+    if (n < 6) n = scale_list(12, 41, sn);                         /* wenige Töne (Custom): weiter hinauf */
     int E = 2 * blen / 2, cl = meter == M_78 ? 7 : meter == M_44 ? 4 : 3, e, s;
     riff_clear(R, 2, meter);
     R->kind = RK_PEDAL;
@@ -824,6 +843,7 @@ static void gen_melody_riff(riff_t *R, int meter)
     riff_clear(R, 4, meter);
     R->kind = RK_MELODY;
     n = scale_list(14, 31, sn);
+    if (n < 5) n = scale_list(14, 43, sn);
     idx = n / 2;
     for (s = 0; s < 4 * blen; s++) {
         int ch = pr[(s / (2 * blen)) * 2];
@@ -901,9 +921,10 @@ static void gen_chrom_riff(riff_t *R)
             int root = pr[b] + (e >= 4 ? pr[(b + 1) & 3] - pr[b] : 0) * (crand() < 0.3f);
             for (s = 0; s < 2; s++) {
                 int st = b * 16 + e * 2 + s;
-                R->n[st][0] = (int8_t)(root + run); R->n[st][1] = (int8_t)(root + run + 7); R->n[st][2] = -1;
+                int nr = root + run < 0 ? root + run + 12 : root + run;     /* (unter dem tiefen Grundton: eine Oktave höher) */
+                R->n[st][0] = (int8_t)nr; R->n[st][1] = (int8_t)(nr + 7); R->n[st][2] = -1;
                 R->root[st] = (int8_t)root;
-                R->lead[st] = (int8_t)(root + run + 25);
+                R->lead[st] = (int8_t)(nr + 25);
             }
         }
 }
@@ -1026,6 +1047,7 @@ static void compose(uint32_t seed)
     float lead = (float)par[P_LEAD] * 0.01f, chaos = (float)par[P_CHAOS] * 0.01f;
     srng = seed ? seed : 1u;
     for (i = 0; i < 4; i++) xr(&srng);
+    cur_mask = en_scale_mask(par[P_SCALE]);
     int m = meter_pick(), m2 = crand() < 0.3f + 0.4f * chaos ? meter_pick() : m;
 #define L(x) (crand() < (x) * lead)
     nparts = 0;
@@ -1290,6 +1312,7 @@ static int gtr_notes(int step, int which, int8_t out[3])
         int k2;
         for (k2 = 0; k2 < 3; k2++) if (out[k2] >= 0) {
             int t = out[k2] - lo + 3; if (!in_scale(t)) t++;
+            if (!in_scale(t)) { int u = t; while (!in_scale(u) && u < t + 4) u++; if (in_scale(u)) t = u; }
             out[k2] = (int8_t)(lo + t + (k2 == 2 ? 12 : 0));
         }
     }
@@ -1415,6 +1438,17 @@ static void song_start(uint32_t seed)
     for (i = 0; i < 3; i++) { gtr[i].next_pick = -1; arp_last[i] = -1; }
     bell_last = -1;
     keys_pick_idx = -1;
+}
+
+/* die Skala hat sich geändert: dieselbe Songform, die Riffs neu aus dem Seed in der neuen Skala */
+static void riffs_refresh(void)
+{
+    static part_t keep[MAXPARTS];
+    int n = nparts, i;
+    for (i = 0; i < n; i++) keep[i] = parts[i];
+    compose(seed_now);
+    for (i = 0; i < n; i++) parts[i] = keep[i];
+    nparts = n;
 }
 
 static void song_end(void)
@@ -1624,6 +1658,7 @@ static void on_step(void)
             if (cur_part()->type != PT_INTRO && cur_part()->type != PT_OUTRO && frand() * 100.0f < 60.0f + (float)par[P_CYM] * 0.4f) crash.env = 1.0f;
         } else if (bann && bar_i >= cur_part()->bars) bar_i = 0;
         if (next_req == 2) { next_req = 0; crash.env = 1.0f; kick_trig(1.0f); }
+        if (bar_i == 0 && en_scale_mask(par[P_SCALE]) != cur_mask) riffs_refresh();   /* Skala geändert: neue Riffs ab diesem Teil */
         if (bar_i == 0) part_start = step_abs;            /* ein neuer Teil (oder der Bann von vorn): das Riff von vorn */
         blen_now = riff_blen(cur_riff());
         if (cur_part()->bars && bar_i % 4 == 0 && bar_i && frand() < (float)par[P_CYM] * 0.008f) crash.env = 0.8f;

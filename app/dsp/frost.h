@@ -39,6 +39,7 @@ enum {
     P_SPEAKER,                                 /* Lautsprecher-Modus: Auto, Aus, An */
     P_SLEEP,                                   /* Nachtwache: Ausblenden nach 0, 30, 60, 90 min */
     P_SWITCH,                                  /* ein vorgemerkter Wechsel kommt: 0 am Taktende, 1 nach 4 Takten, 2 am Teilende */
+    P_CMASK,                                   /* die Custom-Skala: Bit n = Halbton n über dem Grundton (12 Bit, je Stil) */
     P_NPARAMS
 };
 typedef struct {
@@ -49,7 +50,7 @@ const en_param_t *en_param_info(int i);
 void en_param_text(int i, int v, char *buf);   /* der Wert, wie der Bildschirm ihn zeigt (12 Bytes) */
 
 /* Tasten-Modi (P_KEYS) */
-enum { KEYS_HOLD, KEYS_LEAD, KEYS_ARR, KEYS_N };
+enum { KEYS_HOLD, KEYS_LEAD, KEYS_ARR, KEYS_SCALE, KEYS_N };   /* Skala: Tasten schalten Skalentöne (Custom) */
 /* Voicings beim Halten (P_VOICING) */
 enum { VO_POWER, VO_MINOR, VO_OPEN, VO_EXACT, VO_N };
 
@@ -61,10 +62,14 @@ extern const char *const EN_STYLE_SHORT[EN_NSTYLES];
 void en_style_recipe(int style, int16_t *par);   /* die Werte eines Stils (Rezept) in par[P_NPARAMS] */
 
 /* Skalen (P_SCALE) */
-#define EN_NSCALES 9
+#define EN_NSCALES 10
+#define SC_CUSTOM 9                                /* die eigene Skala: P_CMASK */
 extern const char *const EN_SCALE_NAME[EN_NSCALES];
-uint16_t en_scale_mask(int scale);
-int en_chord_quality(int rel);                 /* der Akkord auf der Stufe rel (Halbtöne über der Tonart): 0 Moll, 1 Dur, 2 vermindert */           /* Bit n: Halbton n über dem Grundton gehört zur Skala */
+uint16_t en_scale_mask(int scale);           /* Bit n: Halbton n über dem Grundton gehört zur Skala (Custom: P_CMASK) */
+int en_chord_quality(int rel);                 /* der Akkord auf der Stufe rel (Halbtöne über der Tonart): 0 Moll, 1 Dur, 2 vermindert, 3 Powerchord */
+/* einen Ton der Custom-Skala schalten (pc 0..11 über dem Grundton): 0 ok, 1 der Grundton bleibt, 2 mindestens 3 Töne */
+int en_scale_toggle(uint16_t mask, int pc, uint16_t *out);
+int en_popcount12(uint16_t m);
 
 /* Songteile */
 enum { PT_INTRO, PT_A, PT_B, PT_C, PT_BRIDGE, PT_CLIMAX, PT_OUTRO, PT_N };

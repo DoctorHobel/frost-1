@@ -1,7 +1,8 @@
 # FROST-1
 
 Ein Black-Metal-Generator für das M-VAVE FM-1. Riffs, Drums, Bass und Atmosphäre spielen von selbst, Song für Song,
-in acht Stilen. Dazu Tremolo-Halten, Riff-Rekorder, Arrangeur, 27 Effekte, Album- und Bildmodus.
+in acht Stilen. Dazu Tremolo-Halten, Riff-Rekorder, Arrangeur, eigene Skalen per Tasten, 27 Effekte, Album und
+Mood-Screen.
 
 ![FROST-1 auf dem Bildschirm des FM-1: Stil RAW, Songtitel als Logo, Songteile A bis HP, Akkorde, Regler](img/screen-song.png "FROST-1 auf dem FM-1")
 

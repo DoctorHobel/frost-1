@@ -52,7 +52,8 @@ static const char *help_of(int p)
     case P_LEAD: return "Wie oft die Lead-Gitarre eine Melodie spielt.";
     case P_LLVL: return "Lautstaerke der Lead-Gitarre.";
     case P_LOCT: return "Oktave der Lead und der Tasten. Auch OCT- / OCT+.";
-    case P_KEYS: return "Halten: Tasten halten, die Gitarren schlagen an. Lead: Melodie. Arrangeur: Songteile.";
+    case P_KEYS: return "Halten: Gitarren schlagen an. Lead: Melodie. Arrangeur: Songteile. Skala: Taste schaltet ihren Ton.";
+    case P_SCALE: return "Tonleiter der Riffs. Custom: eigene Toene (Tasten-Modus Skala).";
     case P_VOICING: return "Ein Finger = ein Akkord: Power, Moll, Offen (sus2). Exakt: genau die Tasten.";
     case P_KRATE: return "Anschlagtempo beim Halten.";
     case P_OWN: return "Wie oft der Generator deine aufgenommenen Riffs einbaut.";
@@ -611,6 +612,7 @@ static void text_wrap(int x, int y, int w, const char *s, uint16_t c)
     if (n && row < 3) { line[n] = 0; cv_text(x, y + row * 14, &FONT_XS, line, c); }
 }
 
+static const char *const NOTE_NAME[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
 static const char *chord_name(int rel, char *b)
 {
     int pc = (rel + proj.par[P_ROOT]) % 12;
@@ -618,7 +620,7 @@ static const char *chord_name(int rel, char *b)
     t_cat(b, (const char *[]){"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}[pc]);
     {
         int q = en_chord_quality(rel);
-        t_cat(b, q == 2 ? "dim" : q == 0 ? "m" : "");
+        t_cat(b, q == 3 ? "5" : q == 2 ? "dim" : q == 0 ? "m" : "");
     }
     return b;
 }
@@ -631,6 +633,15 @@ static void draw_song(void)
     if (logo_seed != en_st.seed) logo_make((const char *)en_st.title, en_st.seed);
     cv_begin(240, 96, C_BLACK);
     logo_draw(0, RGB(232, 236, 242));
+    if (proj.par[P_SCALE] == SC_CUSTOM) {                   /* Custom: die Töne der Skala unter dem Logo */
+        uint16_t m = en_scale_mask(SC_CUSTOM);
+        char k[48];
+        int pc;
+        k[0] = 0;
+        for (pc = 0; pc < 12; pc++) if (m >> pc & 1u) { if (k[0]) t_cat(k, " "); t_cat(k, NOTE_NAME[(proj.par[P_ROOT] + pc) % 12]); }
+        cv_rect(0, 84, 240, 12, C_BLACK);
+        cv_text((240 - text_w(&FONT_XS, k)) / 2, 84, &FONT_XS, k, C_HI);
+    }
     cv_blit(0, 28);
     cv_begin(240, 48, C_BLACK);
     /* Teile: Kästchen, so breit wie lang */
@@ -656,7 +667,7 @@ static void draw_song(void)
     {                                                  /* Tonart und Skala, rechts */
         char k[24];
         k[0] = 0;
-        t_cat(k, (const char *[]){"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}[proj.par[P_ROOT] % 12]);
+        t_cat(k, NOTE_NAME[proj.par[P_ROOT] % 12]);
         t_cat(k, " ");
         t_cat(k, EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]);
         cv_text(236 - text_w(&FONT_XS, k), 31, &FONT_XS, k, C_GRAY);
@@ -753,8 +764,24 @@ static void draw_page(void)
                 cv_text(xx + 14, yy, &FONT_XS, ARR_NAME[a], nxt ? C_WHITE : C_HI);
             }
         }
+        if (ui.view == V_PLAY && proj.par[P_KEYS] == KEYS_SCALE) {   /* die 12 Töne ab dem Grundton, an oder aus */
+            uint16_t m = en_scale_mask(proj.par[P_SCALE]);
+            int pc;
+            cv_rect(0, 22, 240, 74, C_BLACK);
+            for (pc = 0; pc < 12; pc++) {
+                int on = m >> pc & 1u, xx = 6 + (pc % 6) * 38, yy = 24 + (pc / 6) * 30;
+                const char *nn = NOTE_NAME[(proj.par[P_ROOT] + pc) % 12];
+                const char *st = pc == 0 ? "GRUND" : on ? "AN" : "AUS";
+                cv_rect(xx, yy, 34, 27, pc == 0 ? C_HI : on ? C_LINE : C_BLACK);
+                cv_rect(xx, yy + 26, 34, 1, C_LINE);
+                cv_text(xx + (34 - text_w(&FONT_S, nn)) / 2, yy + 1, &FONT_S, nn, pc == 0 ? C_BLACK : on ? C_WHITE : C_DIM);
+                cv_text(xx + (34 - text_w(&FONT_T, st)) / 2, yy + 17, &FONT_T, st, pc == 0 ? C_BLACK : on ? C_HI : C_DIM);
+            }
+            cv_text(6, 85, &FONT_XS, EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES], C_GRAY);
+        }
         if (ui.view == V_PLAY) {
-            const char *m = proj.par[P_KEYS] == KEYS_ARR ? "ARRANGEUR" : en_st.keys_own ? "TASTEN SPIELEN" : "GENERATOR SPIELT";
+            const char *m = proj.par[P_KEYS] == KEYS_ARR ? "ARRANGEUR" : proj.par[P_KEYS] == KEYS_SCALE ? "TASTEN: SKALA" :
+                            en_st.keys_own ? "TASTEN SPIELEN" : "GENERATOR SPIELT";
             cv_text(234 - text_w(&FONT_XS, m), 5, &FONT_XS, m, en_st.keys_own ? C_WHITE : C_GRAY);
         }
         break;
@@ -851,8 +878,8 @@ static void draw_guide(void)
 {
     static const char *const G[][2] = {
         {"PLAY", "spielt / ruht"}, {"REC", "Riff aufnehmen"}, {"EDIT", "tippen: Bann, halten: Song"},
-        {"SAVE", "speichern, halten: Stil zurueck"}, {"HOME", "Song, Album, Bild"}, {"FX", "Effekte (halten + Taste)"},
-        {"PRESETS", "Stil"}, {"ALGORITHM", "Skala"}, {"SELECT", "Seite (HOME + : Tempo)"},
+        {"SAVE", "speichern, halten: Stil zurueck"}, {"HOME", "Song, Album, Mood"}, {"FX", "Effekte (halten + Taste)"},
+        {"PRESETS", "Stil"}, {"ALGORITHM", "Skala (Custom: Tasten)"}, {"SELECT", "Seite (HOME + : Tempo)"},
         {"OCT -/+", "Oktave Tasten und Lead"}, {"ENV ARP LFO", "Gitarren, Spielen, Bass"}, {"SEQ SEL GLO", "Drums, Raum, Setup"}};
     int i;
     cv_begin(240, 96, C_BLACK);
@@ -903,6 +930,23 @@ static void new_song(void)
     ui_say("NEUER SONG", "");
 }
 
+/* einen Ton der Skala schalten: aus einer festen Skala wird zuerst Custom (mit ihrer Maske) */
+static void scale_key(int pc)
+{
+    uint16_t m = en_scale_mask(proj.par[P_SCALE]), out;
+    int rc;
+    char a[24];
+    pc = (pc % 12 + 12) % 12;
+    rc = en_scale_toggle(m, pc, &out);
+    a[0] = 0; t_cat(a, NOTE_NAME[(proj.par[P_ROOT] + pc) % 12]);
+    if (rc == 1) { ui_say(a, "GRUNDTON BLEIBT"); return; }
+    if (rc == 2) { ui_say("MINDESTENS", "3 TOENE"); return; }
+    if (ui.pend_scale >= 0) { ui.pend_scale = -1; if (pend_any()) pend_touch(); else pend_cancel(); }   /* (eine gewählte feste Skala verfällt) */
+    if (proj.par[P_SCALE] != SC_CUSTOM) par_set(P_SCALE, SC_CUSTOM);
+    par_set(P_CMASK, out);
+    ui_say(a, out >> pc & 1u ? (en_st.playing ? "AN, AB NAECHSTEM TEIL" : "AN") : (en_st.playing ? "AUS, AB NAECHSTEM TEIL" : "AUS"));
+}
+
 static void keys_input(uint32_t keys)
 {
     uint32_t k, now = plat_ms();
@@ -928,6 +972,10 @@ static void keys_input(uint32_t keys)
                 ui.key_fx[k] = 0;
             }
             ui.redraw = 1;
+            continue;
+        }
+        if (proj.par[P_KEYS] == KEYS_SCALE) {               /* Skala: die Taste schaltet ihren Ton (Custom), spielt nichts */
+            if (down) scale_key((53 + (int)k - proj.par[P_ROOT]) % 12);
             continue;
         }
         if (proj.par[P_KEYS] == KEYS_ARR) {
@@ -1098,13 +1146,13 @@ static void lights(void)
         if (en_st.part_next != 0xFF) for (k = 0; k < NKEYS; k++) if (arr_action((int)k) == en_st.part_next) kl |= 1u << k;
     } else {                                                 /* die Skala auf der Tonart */
         uint16_t m = en_scale_mask(proj.par[P_SCALE]);
-        for (k = 0; k < NKEYS; k++) {
+        for (k = 0; k < NKEYS; k++) {                        /* Grundton hell, Skalentöne mittel, die übrigen dunkel */
             int pc = ((53 + (int)k) - proj.par[P_ROOT]) % 12;
             if (pc < 0) pc += 12;
             if (pc == 0) kl |= 1u << k; else if (m >> pc & 1u) kd |= 1u << k;
         }
-        kl &= 0;                                             /* der Grundton etwas heller (mittlere Stufe) */
-        kl |= ui.keys;
+        if (proj.par[P_KEYS] != KEYS_SCALE) kl |= ui.keys;   /* gedrückte Tasten hell (im Skala-Modus zeigt das Licht die Skala) */
+        kd &= ~kl;
     }
     plat_lights(b, kl, 0, kd, 1);
 }

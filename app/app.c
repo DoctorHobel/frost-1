@@ -25,6 +25,25 @@ int app_expect(const char *what, int *got)
 {
     if (!strcmp(what, "view")) *got = ui.view;
     else if (!strcmp(what, "splash")) *got = ui.splash;
+    else if (!strcmp(what, "scale")) *got = proj.par[P_SCALE];
+    else if (!strcmp(what, "cmask")) *got = proj.par[P_CMASK];
+    else if (!strcmp(what, "keysmode")) *got = proj.par[P_KEYS];
+    else if (!strcmp(what, "migrate_v1")) {              /* ein Speicherstand von 0.1-beta: lädt er? (stellt danach zurück) */
+        static project_v1_t o;
+        project_t keep = proj;
+        int p, s, ok;
+        o.magic = PROJ_MAGIC; o.format = 1u; o.pic_after = 2; o.leds = 1;
+        { int16_t r[P_NPARAMS]; en_style_recipe(ST_SYMPH, r); for (p = 0; p < V1_NP; p++) o.par[p] = r[p]; }
+        o.par[P_STYLE] = ST_SYMPH; o.par[P_TEMPO] = 123; o.par[P_SCALE] = 2;
+        for (s = 0; s < EN_NSTYLES; s++) { int16_t r[P_NPARAMS]; en_style_recipe(s, r); for (p = 0; p < V1_NP; p++) o.slot[s][p] = r[p]; }
+        ok = project_from_v1(&o) == 0 && proj.par[P_TEMPO] == 123 && proj.par[P_STYLE] == ST_SYMPH &&
+             proj.par[P_CMASK] == (int16_t)en_scale_mask(2) && proj.par[P_SWITCH] == 0 && proj.pic_after == 3 &&
+             proj.slot[ST_GAZE][P_CMASK] == (int16_t)en_scale_mask(proj.slot[ST_GAZE][P_SCALE]);
+        o.format = 7u;
+        ok = ok && project_from_v1(&o) != 0;                 /* ein fremdes Format: nicht übernommen */
+        proj = keep;
+        *got = ok;
+    }
     else if (!strcmp(what, "pending")) *got = pend_any() ? 1 + ui.pend_armed : 0;
     else if (!strcmp(what, "playing")) *got = en_st.playing;
     else if (!strcmp(what, "stopping")) *got = en_st.stopping;
