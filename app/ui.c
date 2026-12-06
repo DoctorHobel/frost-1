@@ -100,6 +100,7 @@ static struct {
     uint32_t msg_until;
     uint32_t keys, btn;
     uint32_t edit_t, save_t, fx_t;           /* wann gedrückt (0: nicht oder schon gehandelt) */
+    uint32_t page_t; int page_btn;           /* eine Seitentaste: wann gedrückt, welche (halten: die Seite zurück) */
     int fx_used;
     uint32_t key_t[NKEYS];                   /* FX: wann die Taste kam */
     uint32_t fx_latched;                     /* FX: eingerastet */
@@ -938,14 +939,17 @@ static void draw_guide(void)
         {"PLAY", "spielt / ruht"}, {"REC", "Riff aufnehmen"}, {"EDIT", "tippen: Bann, halten: Song"},
         {"SAVE", "speichern, halten: Stil zurueck"}, {"HOME", "Song, Album, Mood"}, {"FX", "Effekte (halten + Taste)"},
         {"PRESETS", "Stil"}, {"ALGORITHM", "Akkordfolge (Auto, 1..)"}, {"SELECT", "Seite (HOME + : Tempo)"},
-        {"OCT -/+", "Oktave Tasten und Lead"}, {"ENV ARP LFO", "Gitarren, Spielen, Bass"}, {"SEQ SEL GLO", "Drums, Raum, Setup"}};
+        {"OCT -/+", "Oktave Tasten und Lead"}, {"ENV ARP LFO", "Gitarren, Spielen, Bass"}, {"SEQ SEL GLO", "Drums, Raum, Setup"},
+        {"Seite halten", "nur diese Seite zurueck"}};
     int i;
     cv_begin(240, 96, C_BLACK);
     for (i = 0; i < 7; i++) { cv_text(6, 2 + i * 13, &FONT_XS, G[i][0], C_HI); cv_text(70, 2 + i * 13, &FONT_XS, G[i][1], C_GRAY); }
     cv_blit(0, 28);
-    cv_begin(240, 48, C_BLACK);
-    for (i = 7; i < 12; i++) { cv_text(6, (i - 7) * 9 - 2, &FONT_T, G[i][0], C_HI); cv_text(80, (i - 7) * 9 - 2, &FONT_T, G[i][1], C_GRAY); }
+    cv_begin(240, 58, C_BLACK);
+    for (i = 7; i < 13; i++) { cv_text(6, (i - 7) * 9 - 2, &FONT_T, G[i][0], C_HI); cv_text(80, (i - 7) * 9 - 2, &FONT_T, G[i][1], C_GRAY); }
     cv_blit(0, 124);
+    cv_begin(240, 58, C_BLACK);                          /* (die Anleitung hat keine Regler: der Rest bleibt leer) */
+    cv_blit(0, 182);
 }
 
 static void draw(void)
@@ -957,7 +961,7 @@ static void draw(void)
     else if (ui.view == V_FX) draw_fx();
     else if (ui.view == V_GUIDE) draw_guide();
     else draw_page();
-    draw_knobs();
+    if (ui.view != V_GUIDE) draw_knobs();
 }
 
 /* ================================================================== Eingabe */
@@ -981,6 +985,29 @@ static int arr_action(int k)
     return -1;
 }
 
+/* eine Seitentaste gehalten: die Werte ihrer Seiten zurück auf das Rezept des Stils (SAVE macht es dauerhaft) */
+static void page_reset(int b)
+{
+    static const struct { int8_t btn, v1, v2; const char *name; } PG[] = {
+        {B_ENV, V_GTR, V_GTR2, "GITARREN"}, {B_ARP, V_PLAY, V_REC, "SPIELEN"}, {B_LFO, V_BASS, V_BASS, "BASS"},
+        {B_SEQ, V_DRUM, V_DRUM2, "DRUMS"}, {B_SEL, V_ROOM, V_ROOM, "RAUM"}};
+    int16_t r[P_NPARAMS];
+    char t[28];
+    int i, k;
+    for (i = 0; i < (int)(sizeof PG / sizeof PG[0]); i++) {
+        if (PG[i].btn != b) continue;
+        en_style_recipe(proj.par[P_STYLE] % EN_NSTYLES, r);
+        for (k = 0; k < 4; k++) {
+            int p1 = PAGE_PAR[PG[i].v1][k], p2 = PAGE_PAR[PG[i].v2][k];
+            if (p1 >= 0) par_set(p1, r[p1]);
+            if (p2 >= 0) par_set(p2, r[p2]);
+        }
+        t[0] = 0; t_cat(t, PG[i].name);
+        ui_say(t, "ZURUECK");                         /* (SAVE leuchtet: speichern zum Behalten) */
+        ui.dirty = 1;
+        return;
+    }
+}
 static void new_song(void)                   /* EDIT gehalten, Arrangeur: sofort (ein vorgemerkter Wechsel verfällt) */
 {
     pend_cancel();
@@ -1093,11 +1120,11 @@ static void input(void)
             case B_SAVE: ui.save_t = now; break;
             case B_FX: ui.fx_t = now; ui.fx_used = 0; break;
             case B_HOME: view_set(ui.view == V_SONG ? V_ALBUM : ui.view == V_ALBUM ? V_PIC : V_SONG); break;
-            case B_ENV: view_set(ui.view == V_GTR ? V_GTR2 : V_GTR); break;
-            case B_ARP: view_set(ui.view == V_PLAY ? V_REC : V_PLAY); break;
-            case B_LFO: view_set(V_BASS); break;
-            case B_SEQ: view_set(ui.view == V_DRUM ? V_DRUM2 : V_DRUM); break;
-            case B_SEL: view_set(V_ROOM); break;
+            case B_ENV: view_set(ui.view == V_GTR ? V_GTR2 : V_GTR); ui.page_t = now; ui.page_btn = B_ENV; break;
+            case B_ARP: view_set(ui.view == V_PLAY ? V_REC : V_PLAY); ui.page_t = now; ui.page_btn = B_ARP; break;
+            case B_LFO: view_set(V_BASS); ui.page_t = now; ui.page_btn = B_LFO; break;
+            case B_SEQ: view_set(ui.view == V_DRUM ? V_DRUM2 : V_DRUM); ui.page_t = now; ui.page_btn = B_SEQ; break;
+            case B_SEL: view_set(V_ROOM); ui.page_t = now; ui.page_btn = B_SEL; break;
             case B_GLO: view_set(ui.view == V_SETUP ? V_SETUP2 : ui.view == V_SETUP2 ? V_GUIDE : V_SETUP); break;
             case B_OCTDN: case B_OCTUP: {
                 char t[8];
@@ -1138,6 +1165,8 @@ static void input(void)
     }
     /* gehaltene Knöpfe */
     if (ui.edit_t && (btn >> B_EDIT & 1u) && now - ui.edit_t > 1100u) { ui.edit_t = 0; new_song(); }
+    if (ui.page_t && !(btn >> ui.page_btn & 1u)) ui.page_t = 0;
+    if (ui.page_t && now - ui.page_t > 1500u) { ui.page_t = 0; page_reset(ui.page_btn); }
     if (ui.save_t && (btn >> B_SAVE & 1u) && now - ui.save_t > 1500u) {
         ui.save_t = 0; project_style_reset(); ui.dirty = 1; ui_say("STIL ZURUECK", "SAVE ZUM BEHALTEN");
     }

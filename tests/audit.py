@@ -360,6 +360,13 @@ d, log = run("prog", START + ["turn ALGO 1", "wait 300", "expect prog 1", "shot 
                               "turn ALGO 1", "wait 300", "expect prog 0"], prelude=False)
 finding("Bedienung", "FAIL" not in log, "ALGORITHM waehlt die Akkordfolge (Stopp sofort, Spiel vorgemerkt, rundum Auto .. 8)",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
+# Seitentaste halten: nur ihre Seite zurück auf das Rezept (Raw: Gain 70, Drums 70)
+d, log = run("page_reset", ["tap SEQ", "spin K1 -30", "wait 200", "expect dlvl 40", "tap ENV", "spin K1 20", "wait 200", "expect gain 90",
+                            "press ENV", "wait 1700", "release ENV", "wait 200", "expect gain 70", "expect dlvl 40", "shot page_reset.png",
+                            "press SEQ", "wait 600", "release SEQ", "wait 200", "expect dlvl 40",
+                            "press SEQ", "wait 1700", "release SEQ", "wait 200", "expect dlvl 70", "expect dirty 1"])
+finding("Bedienung", "FAIL" not in log, "Seitentaste halten: nur diese Seite zurueck (kurz: nur blaettern)",
+        "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
 d, log = run("war_off", START + ["turn PRESET 1 120"] * 6 + ["wait 300", "expect style 7", "turn PRESET 1 120", "wait 300", "expect style 0",
                                   "turn PRESET -1 120", "wait 300", "turn PRESET -1 120", "wait 300", "expect style 5"], prelude=False)
 finding("Bedienung", "FAIL" not in log, "War abgeschaltet: PRESET springt von Ortho zu Nachtwache und zurueck", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
