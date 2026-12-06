@@ -785,28 +785,24 @@ static const int8_t *prog_pick(void)     /* Auto: je Riff eine gewürfelte Folge
     return PROGS[st][k];
 }
 int en_prog_count(int style) { return NPROG[((style % EN_NSTYLES) + EN_NSTYLES) % EN_NSTYLES]; }
-void en_prog_text(int style, int v, uint16_t mask, int minor, char *buf, int n)
+void en_prog_text(int style, int v, uint16_t mask, int minor, int root, char *buf, int n)
 {
-    static const char *const UP[12] = {"I", "bII", "II", "bIII", "III", "IV", "bV", "V", "bVI", "VI", "bVII", "VII"};
-    static const char *const LO[12] = {"i", "bii", "ii", "biii", "iii", "iv", "bv", "v", "bvi", "vi", "bvii", "vii"};
-    int st = ((style % EN_NSTYLES) + EN_NSTYLES) % EN_NSTYLES, b, k = 0;
+    int st = ((style % EN_NSTYLES) + EN_NSTYLES) % EN_NSTYLES, b, k = 0, i;
     if (n < 1) return;
     buf[0] = 0;
     if (v < 1 || v > NPROG[st]) { s_cpy(buf, "Auto", n); return; }
     for (b = 0; b < 4; b++) {
-        int r = PROGS[st][v - 1][b], th, fi, i;
+        int r = PROGS[st][v - 1][b], th, fi;
         if (minor) { th = 3; fi = 7; }
         else {
             th = (mask >> ((r + 3) % 12) & 1u) ? 3 : (mask >> ((r + 4) % 12) & 1u) ? 4 : 0;
             fi = (mask >> ((r + 7) % 12) & 1u) ? 7 : (mask >> ((r + 6) % 12) & 1u) ? 6 : 7;
         }
-        const char *name = th == 4 ? UP[r] : th == 3 ? LO[r] : UP[r];
-        char t[8];
-        i = 0; while (name[i] && i < 5) { t[i] = name[i]; i++; }
-        if (th == 0) t[i++] = '5'; else if (fi == 6 && th == 3) { t[i++] = 'o'; }
-        t[i] = 0;
+        const char *nm = NOTE_NAME[((root + r) % 12 + 12) % 12];
+        const char *sf = th == 0 ? "5" : fi == 6 ? "dim" : th == 3 ? "m" : "";   /* wie die Akkordzeile der Song-Seite */
         if (b && k < n - 1) buf[k++] = ' ';
-        for (i = 0; t[i] && k < n - 1; i++) buf[k++] = t[i];
+        for (i = 0; nm[i] && k < n - 1; i++) buf[k++] = nm[i];
+        for (i = 0; sf[i] && k < n - 1; i++) buf[k++] = sf[i];
         buf[k] = 0;
     }
 }

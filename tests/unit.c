@@ -298,12 +298,12 @@ static void prog_tests(void)                     /* ALGORITHM: die Akkordfolge d
     check(auto_same, "Folge Auto: derselbe Song wie vorher (Seed gibt dieselben Riffs)");
     {
         char b[40];
-        en_prog_text(ST_RAW, 1, en_scale_mask(0), 1, b, sizeof b);
-        snprintf(t, sizeof t, "Folge als Stufen: Raw 1 = \"%s\" (soll i bii i bvii)", b);
-        check(!strcmp(b, "i bii i bvii"), t);
-        en_prog_text(ST_GAZE, 2, en_scale_mask(7), 0, b, sizeof b);
-        snprintf(t, sizeof t, "Folge als Stufen: Blackgaze 2 in Dur = \"%s\" (soll I III vi IV)", b);
-        check(!strcmp(b, "I III vi IV") || !strcmp(b, "I iii vi IV"), t);
+        en_prog_text(ST_RAW, 1, en_scale_mask(0), 1, 4, b, sizeof b);
+        snprintf(t, sizeof t, "Folge als Akkorde: Raw 1 in E = \"%s\" (soll Em Fm Em Dm)", b);
+        check(!strcmp(b, "Em Fm Em Dm"), t);
+        en_prog_text(ST_GAZE, 1, en_scale_mask(7), 0, 6, b, sizeof b);
+        snprintf(t, sizeof t, "Folge als Akkorde: Blackgaze 1 in F# Dur = \"%s\" (soll F# C# D#m B)", b);
+        check(!strcmp(b, "F# C# D#m B") || !strcmp(b, "F# C# Ebm B"), t);
     }
     /* vorgemerkt: nur die Folge wechselt, der Song bleibt */
     style_set(ST_RAW); do_cmds(); song_start(777u);

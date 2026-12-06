@@ -491,12 +491,14 @@ static const char *song_title(void)
  * nach 1,5 s ohne weiteres Drehen scharf schalten, die Engine wechselt am Wechselpunkt (Setup 2: Wechsel) auf der Eins. */
 static int pend_any(void) { return ui.pend_style >= 0 || ui.pend_prog >= 0 || ui.pend_new; }
 static void pend_clear(void) { ui.pend_style = -1; ui.pend_prog = -1; ui.pend_new = 0; ui.pend_armed = 0; }
-/* die Folge v des Stils st als Stufen ("i bII i bVII"), mit Dur/Moll aus der Skala des Stils */
+static int ui_root(void);
+/* die Folge v des Stils st als Akkordnamen ("Em Fm Em Dm"), mit Dur/Moll aus der Skala des Stils */
 static void prog_label(int st, int v, char *b, int n)
 {
     const int16_t *q = st == proj.par[P_STYLE] % EN_NSTYLES ? proj.par : proj.slot[st % EN_NSTYLES];
     uint16_t m = q[P_SCALE] == SC_CUSTOM ? (uint16_t)q[P_CMASK] : en_scale_mask(q[P_SCALE]);
-    en_prog_text(st, v, m, q[P_MINOR], b, n);
+    int root = st == proj.par[P_STYLE] % EN_NSTYLES ? ui_root() : q[P_ROOT] % 12;   /* (die klingende Tonart) */
+    en_prog_text(st, v, m, q[P_MINOR], root, b, n);
 }
 static void prog_say(int st, int v)
 {

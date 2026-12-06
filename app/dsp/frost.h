@@ -69,8 +69,9 @@ void en_style_recipe(int style, int16_t *par);   /* die Werte eines Stils (Rezep
 extern const char *const EN_SCALE_NAME[EN_NSCALES];
 uint16_t en_scale_mask(int scale);           /* Bit n: Halbton n über dem Grundton gehört zur Skala (Custom: P_CMASK) */
 int en_prog_count(int style);                  /* wie viele Akkordfolgen der Stil hat (P_PROG: 0 Auto, 1..n) */
-/* die Folge v (P_PROG) des Stils als Stufen, z. B. "i bII i bVII" (Auto: "Auto"); Dur/Moll aus Skalenmaske und Moll-Zwang */
-void en_prog_text(int style, int v, uint16_t mask, int minor, char *buf, int n);
+/* die Folge v (P_PROG) des Stils als Akkordnamen auf dem Grundton root (Tonklasse), z. B. "Em Fm Em Dm" (Auto: "Auto");
+ * Dur/Moll aus Skalenmaske und Moll-Zwang, wie die Engine sie spielt */
+void en_prog_text(int style, int v, uint16_t mask, int minor, int root, char *buf, int n);
 int en_chord_quality(int rel);                 /* der Akkord auf der Stufe rel (Halbtöne über der Tonart): 0 Moll, 1 Dur, 2 vermindert, 3 Powerchord */
 /* einen Ton der Custom-Skala schalten (pc 0..11 über dem Grundton): 0 ok, 1 der Grundton bleibt, 2 mindestens 3 Töne */
 int en_scale_toggle(uint16_t mask, int pc, uint16_t *out);
