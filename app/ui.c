@@ -79,7 +79,7 @@ static const char *help_of(int p)
     case P_TUNING: return "Gitarren tiefer gestimmt: E, D, C, B.";
     case P_SPEAKER: return "Auto: eigener Klang fuer den Lautsprecher, voll ueber Kopfhoerer.";
     case P_SLEEP: return "Nachtwache: blendet nach dieser Zeit aus.";
-    case P_JOURNEY: return "Nach dem Song: Aus = von vorn, Bleiben = neuer Song, Manchmal/Oft = auch neuer Stil.";
+    case P_JOURNEY: return "Nach dem Song: Aus = von vorn, Bleiben = neuer Song, Manchmal/Oft = auch neue Tonart. Der Stil bleibt.";
     case P_FXLVL: return "Lautstaerke der Effekte.";
     case P_FXAUTO: return "Wie oft Effekte von selbst kommen.";
     case P_VOX: return "Lautstaerke von Schrei, Growl, Fluestern.";
@@ -329,7 +329,7 @@ static void logo_draw2(int cy, uint16_t c)
 }
 
 /* ================================================================== Mood-Screen und Splash: gefrorener Wald */
-/* Schnee, Mond, Wald. Ab und an blitzt ein Corpse-Paint-Gesicht auf (je Stil ein eigenes, faces.h) und blendet aus.
+/* Schnee, Mond, Wald. Ab und an blitzt ein Corpse-Paint-Gesicht auf (eine zufällige der Figuren, faces.h) und blendet aus.
  * Der Splash nach dem Einschalten ist dieselbe Szene mit dem FROST-Logo, Doctor Hobel und der Version. */
 #include "faces.h"
 #define NSNOW 90
@@ -441,14 +441,17 @@ static void scene_draw(int face, int fa, int splash)
 static void pic_draw(void)                       /* der Mood-Screen */
 {
     uint32_t now = plat_ms();
-    int st = proj.par[P_STYLE] % EN_NSTYLES;
+    static int face = 1;
     if (!ui.face_next) ui.face_next = now + 4000u + (uint32_t)lr(6000);
     if (now >= ui.face_next || (en_st.crash_glow > 0.85f && now - ui.face_t > 9000u && lr(100) < 25)) {
-        ui.face_t = now;                                     /* ein Blitz: das Gesicht des Stils */
+        int f = 1 + lr(FACE_N - 1);                          /* ein Blitz: irgendeine Figur (nicht die vom letzten Mal) */
+        if (f == face) f = f % (FACE_N - 1) + 1;
+        face = f;
+        ui.face_t = now;
         ui.face_next = now + 14000u + (uint32_t)lr(22000);
     }
     sc_gain = 256;
-    scene_draw(1 + st, ui.face_t ? flash_a(now - ui.face_t) : 0, 0);
+    scene_draw(face, ui.face_t ? flash_a(now - ui.face_t) : 0, 0);
 }
 /* der Splash: einblenden, zwei Blitze, nach 4,6 s ausblenden (eine Taste: sofort, schnell) */
 #define SPLASH_MS 4600u
@@ -627,9 +630,10 @@ static void text_wrap(int x, int y, int w, const char *s, uint16_t c)
 }
 
 static const char *const NOTE_NAME[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+static int ui_root(void) { return (proj.par[P_ROOT] + en_st.key_off) % 12; }   /* die Tonart, die gerade klingt (die Reise kann sie verschieben) */
 static const char *chord_name(int rel, char *b)
 {
-    int pc = (rel + proj.par[P_ROOT]) % 12;
+    int pc = (rel + ui_root()) % 12;
     b[0] = 0;
     t_cat(b, (const char *[]){"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}[pc]);
     {
@@ -652,7 +656,7 @@ static void draw_song(void)
         char k[48];
         int pc;
         k[0] = 0;
-        for (pc = 0; pc < 12; pc++) if (m >> pc & 1u) { if (k[0]) t_cat(k, " "); t_cat(k, NOTE_NAME[(proj.par[P_ROOT] + pc) % 12]); }
+        for (pc = 0; pc < 12; pc++) if (m >> pc & 1u) { if (k[0]) t_cat(k, " "); t_cat(k, NOTE_NAME[(ui_root() + pc) % 12]); }
         cv_rect(0, 84, 240, 12, C_BLACK);
         cv_text((240 - text_w(&FONT_XS, k)) / 2, 84, &FONT_XS, k, C_HI);
     }
@@ -681,7 +685,7 @@ static void draw_song(void)
     {                                                  /* Tonart und Skala, rechts */
         char k[24];
         k[0] = 0;
-        t_cat(k, NOTE_NAME[proj.par[P_ROOT] % 12]);
+        t_cat(k, NOTE_NAME[ui_root() % 12]);
         t_cat(k, " ");
         t_cat(k, EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]);
         cv_text(236 - text_w(&FONT_XS, k), 31, &FONT_XS, k, C_GRAY);
@@ -784,7 +788,7 @@ static void draw_page(void)
             cv_rect(0, 22, 240, 74, C_BLACK);
             for (pc = 0; pc < 12; pc++) {
                 int on = m >> pc & 1u, xx = 6 + (pc % 6) * 38, yy = 24 + (pc / 6) * 30;
-                const char *nn = NOTE_NAME[(proj.par[P_ROOT] + pc) % 12];
+                const char *nn = NOTE_NAME[(ui_root() + pc) % 12];
                 const char *st = pc == 0 ? "GRUND" : on ? "AN" : "AUS";
                 cv_rect(xx, yy, 34, 27, pc == 0 ? C_HI : on ? C_LINE : C_BLACK);
                 cv_rect(xx, yy + 26, 34, 1, C_LINE);
@@ -958,7 +962,7 @@ static void scale_key(int pc)
     char a[24];
     pc = (pc % 12 + 12) % 12;
     rc = en_scale_toggle(m, pc, &out);
-    a[0] = 0; t_cat(a, NOTE_NAME[(proj.par[P_ROOT] + pc) % 12]);
+    a[0] = 0; t_cat(a, NOTE_NAME[(ui_root() + pc) % 12]);
     if (rc == 1) { ui_say(a, "GRUNDTON BLEIBT"); return; }
     if (rc == 2) { ui_say("MINDESTENS", "3 TOENE"); return; }
     if (ui.pend_scale >= 0) { ui.pend_scale = -1; if (pend_any()) pend_touch(); else pend_cancel(); }   /* (eine gewählte feste Skala verfällt) */
@@ -995,7 +999,7 @@ static void keys_input(uint32_t keys)
             continue;
         }
         if (proj.par[P_KEYS] == KEYS_SCALE) {               /* Skala: die Taste schaltet ihren Ton (Custom), spielt nichts */
-            if (down) scale_key((53 + (int)k - proj.par[P_ROOT]) % 12);
+            if (down) scale_key((53 + (int)k - ui_root()) % 12);
             continue;
         }
         if (proj.par[P_KEYS] == KEYS_ARR) {
@@ -1134,10 +1138,10 @@ static void input(void)
         } else if (k == EN_PRESET) {
             if (en_st.playing) {
                 int base = ui.pend_style >= 0 ? ui.pend_style : proj.par[P_STYLE] % EN_NSTYLES;
-                ui.pend_style = ((base + (e > 0 ? 1 : -1)) % EN_NSTYLES + EN_NSTYLES) % EN_NSTYLES;
+                ui.pend_style = style_step(base, e > 0 ? 1 : -1);
                 pend_touch();
             } else {
-                project_style(proj.par[P_STYLE] + (e > 0 ? 1 : -1));
+                project_style(style_step(proj.par[P_STYLE] % EN_NSTYLES, e > 0 ? 1 : -1));
                 ui.dirty = 1;
                 ui_say("STIL", EN_STYLE_NAME[proj.par[P_STYLE] % EN_NSTYLES]);
                 ui.style_t = now;
@@ -1167,7 +1171,7 @@ static void lights(void)
     } else {                                                 /* die Skala auf der Tonart */
         uint16_t m = en_scale_mask(proj.par[P_SCALE]);
         for (k = 0; k < NKEYS; k++) {                        /* Grundton hell, Skalentöne mittel, die übrigen dunkel */
-            int pc = ((53 + (int)k) - proj.par[P_ROOT]) % 12;
+            int pc = ((53 + (int)k) - ui_root()) % 12;
             if (pc < 0) pc += 12;
             if (pc == 0) kl |= 1u << k; else if (m >> pc & 1u) kd |= 1u << k;
         }
@@ -1239,7 +1243,10 @@ void ui_frame(void)
         if (hp != ui.hp) { ui.hp = hp; en_out(hp); }
     }
     /* die Reise wünscht einen neuen Stil */
-    if (en_style_req != 0xFF) { int s = en_style_req; en_style_req = 0xFF; project_style(s); en_new_song(0); ui_say("NEUER STIL", EN_STYLE_NAME[s % EN_NSTYLES]); }
+    {   /* die Reise hat die Tonart gewechselt (der Stil bleibt) */
+        static int last_off;
+        if (en_st.key_off != last_off) { last_off = en_st.key_off; if (en_st.playing && ui.view != V_PIC) ui_say("NEUE TONART", NOTE_NAME[ui_root()]); ui.redraw = 1; }
+    }
     /* der Rekorder hat ein Riff abgelegt */
     if (en_own_new) {
         char t[8];

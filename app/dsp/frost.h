@@ -57,6 +57,7 @@ enum { VO_POWER, VO_MINOR, VO_OPEN, VO_EXACT, VO_N };
 /* Stile (P_STYLE) */
 #define EN_NSTYLES 8
 enum { ST_RAW, ST_ATMO, ST_DSBM, ST_SYMPH, ST_GAZE, ST_ORTHO, ST_WAR, ST_NIGHT };
+#define EN_STYLE_ON(s) ((s) != ST_WAR)                /* War ist vorerst abgeschaltet (Rezept und Riffs bleiben, nicht wählbar) */
 extern const char *const EN_STYLE_NAME[EN_NSTYLES];
 extern const char *const EN_STYLE_SHORT[EN_NSTYLES];
 void en_style_recipe(int style, int16_t *par);   /* die Werte eines Stils (Rezept) in par[P_NPARAMS] */
@@ -148,6 +149,7 @@ typedef struct {
     uint8_t vox_on, choir_on;                  /* eine Stimme / der Chor klingt (Tests) */
     uint8_t blen, meter;                       /* 16tel im Takt, Taktart (0 4/4, 1 3/4, 2 6/8, 3 7/8) */
     uint8_t sw_armed;                          /* ein Wechsel ist vorgemerkt */
+    uint8_t key_off;                           /* die Reise hat die Tonart verschoben: Halbtöne über P_ROOT (0 = Grundtonart) */
     uint8_t song_style;                        /* der Stil des Songs (der Titel: en_title aus seed und song_style) */
     uint16_t sw_left;                          /* 16tel bis zum Wechsel */
     uint16_t sw_count;                         /* Wechsel seit dem Start (die Oberfläche übernimmt die Werte) */
@@ -161,4 +163,3 @@ void en_drum_rows(int feel, int meter, uint16_t *kick, uint16_t *snare, uint16_t
 /* der zweite Kern für die Gitarren (fm1-base plat_cpu2_run/plat_cpu2_wait); ohne Aufruf rechnet alles der erste */
 void en_cpu2(int (*run)(void (*)(uint32_t), uint32_t), int (*wait)(void));
 void en_cpu(int pct);                          /* die CPU-Last jetzt, Prozent (aus der Oberfläche, je Frame) */
-extern volatile uint8_t en_style_req;          /* die Reise wünscht diesen Stil (0xFF keiner); die Oberfläche setzt ihn */

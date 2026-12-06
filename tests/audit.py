@@ -159,10 +159,12 @@ finding("Transport", db(win(x, 0.5, 1.9)) < -80, "MASTER auf 0 = still", f"{db(w
 
 # ------------------------------------------------------------------ 2 Stile
 style_feat = {}
-for st in range(8):
-    lines = START + (["turn PRESET 1 120"] * st) + ["wait 2000", "tap PLAY", "tap FX", "spin K2 -40", "tap FX", "wait 2500", "wav a.wav", "wait 30000",
+STY = [0, 1, 2, 3, 4, 5, 7]   # die wählbaren Stile (War, 6, ist vorerst abgeschaltet)
+for pos, st in enumerate(STY):
+    lines = START + (["turn PRESET 1 120"] * pos) + ["wait 2000", f"expect style {st}", "tap PLAY", "tap FX", "spin K2 -40", "tap FX", "wait 2500", "wav a.wav", "wait 30000",
                                                    "wavstop", "press EDIT", "wait 1150", "release EDIT", "wait 2500", "wav b.wav", "wait 30000"]   # b: ein zweiter Song des Stils
     d, log = run(f"style{st}", lines, prelude=False)
+    finding("Stile", "FAIL" not in log, f"Stil {st}: mit PRESET erreicht", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:120])
     x = load(f"{d}/a.wav")
     pk = float(np.abs(x).max())
     clip = int((np.abs(x) > 0.995).sum())
@@ -172,14 +174,14 @@ for st in range(8):
     f = style_feat[st]
     finding("Stile", clip == 0 and pk < 0.99, f"Stil {st}: keine Uebersteuerung", f"Spitze {pk:.2f}, Clips {clip}")
     finding("Stile", sil < 0.35, f"Stil {st}: nicht zu viel Stille", f"{sil * 100:.0f} % der Zeit unter -50 dB")
-levels = [style_feat[s]["level"] for s in range(8)]
+levels = [style_feat[s]["level"] for s in STY]
 finding("Stile", max(levels) - min(levels) < 9, "Lautstaerke der Stile aehnlich (Stilwechsel ohne Sprung)",
-        ", ".join(f"{s}:{v:.0f}" for s, v in enumerate(levels)) + " dB")
-dist = np.array([[np.mean(np.abs((style_feat[a]["spec"] - style_feat[a]["spec"].max()) - (style_feat[b]["spec"] - style_feat[b]["spec"].max()))) for b in range(8)] for a in range(8)])
-close = [(a, b, dist[a, b]) for a in range(8) for b in range(a + 1, 8) if dist[a, b] < 1.5]
+        ", ".join(f"{s}:{v:.0f}" for s, v in zip(STY, levels)) + " dB")
+dist = np.array([[np.mean(np.abs((style_feat[a]["spec"] - style_feat[a]["spec"].max()) - (style_feat[b]["spec"] - style_feat[b]["spec"].max()))) if b in STY else 0.0 for b in range(8)] if a in STY else [0.0] * 8 for a in range(8)])
+close = [(a, b, dist[a, b]) for a in STY for b in STY if b > a if dist[a, b] < 1.5]
 finding("Stile", not close, "Stile klingen unterscheidbar (Klangfarbe)",
-        "zu aehnlich: " + ", ".join(f"{a}/{b} ({v:.1f} dB)" for a, b, v in close) if close else "kleinster Abstand %.1f dB" % min(dist[a, b] for a in range(8) for b in range(a + 1, 8)))
-finding("Stile", True, "Anschlagdichte je Stil (Info)", ", ".join(f"{s}:{style_feat[s]['onsets']:.1f}/s" for s in range(8)))
+        "zu aehnlich: " + ", ".join(f"{a}/{b} ({v:.1f} dB)" for a, b, v in close) if close else "kleinster Abstand %.1f dB" % min(dist[a, b] for a in STY for b in STY if b > a))
+finding("Stile", True, "Anschlagdichte je Stil (Info)", ", ".join(f"{s}:{style_feat[s]['onsets']:.1f}/s" for s in STY))
 # Harmonik unabhängig von der Tonart: Tonklassen relativ zum Grundton des Stils (Dur/Moll, Dorisch, Tritonus ...)
 ROOT = [4, 2, 9, 2, 6, 11, 1, 9]          # die Tonart je Stil (Rezept)
 def chroma(x):
@@ -194,17 +196,17 @@ def rhythm(x):             # Modulationsspektrum der Anstiege (0,5 bis 30 Hz): T
     e = np.maximum(np.diff(e), 0); e -= e.mean()
     M = np.abs(np.fft.rfft(e * np.hanning(len(e)))); fm = np.fft.rfftfreq(len(e), hop / SR)
     v = np.array([M[(fm >= 0.5 * 1.25 ** k) & (fm < 0.5 * 1.25 ** (k + 1))].mean() for k in range(17)]); return v / v.sum()
-for st in range(8):        # Harmonik und Rhythmus über zwei Songs des Stils (ein einzelner Song ist Zufall)
+for st in STY:             # Harmonik und Rhythmus über zwei Songs des Stils (ein einzelner Song ist Zufall)
     xa, xb = load(f"{OUT}/style{st}/a.wav"), load(f"{OUT}/style{st}/b.wav")
     style_feat[st]["chroma"] = np.roll(0.5 * (chroma(xa) + chroma(xb)), -ROOT[st]); style_feat[st]["rhythm"] = 0.5 * (rhythm(xa) + rhythm(xb))
-hd = np.array([[0.5 * np.abs(style_feat[a]["chroma"] - style_feat[b]["chroma"]).sum() for b in range(8)] for a in range(8)])
-rd = np.array([[0.5 * np.abs(style_feat[a]["rhythm"] - style_feat[b]["rhythm"]).sum() for b in range(8)] for a in range(8)])
-hclose = [(a, b, hd[a, b]) for a in range(8) for b in range(a + 1, 8) if hd[a, b] < 0.1]
+hd = np.array([[0.5 * np.abs(style_feat[a]["chroma"] - style_feat[b]["chroma"]).sum() if b in STY else 0.0 for b in range(8)] if a in STY else [0.0] * 8 for a in range(8)])
+rd = np.array([[0.5 * np.abs(style_feat[a]["rhythm"] - style_feat[b]["rhythm"]).sum() if b in STY else 0.0 for b in range(8)] if a in STY else [0.0] * 8 for a in range(8)])
+hclose = [(a, b, hd[a, b]) for a in STY for b in STY if b > a if hd[a, b] < 0.1]
 finding("Stile", not hclose, "Stile unterscheidbar (Harmonik, tonartunabhaengig)",
-        "zu aehnlich: " + ", ".join(f"{a}/{b} ({v:.2f})" for a, b, v in hclose) if hclose else "kleinster Abstand %.2f" % min(hd[a, b] for a in range(8) for b in range(a + 1, 8)))
-both = [(a, b) for a in range(8) for b in range(a + 1, 8) if dist[a, b] < 2.0 and rd[a, b] < 0.08]
+        "zu aehnlich: " + ", ".join(f"{a}/{b} ({v:.2f})" for a, b, v in hclose) if hclose else "kleinster Abstand %.2f" % min(hd[a, b] for a in STY for b in STY if b > a))
+both = [(a, b) for a in STY for b in STY if b > a if dist[a, b] < 2.0 and rd[a, b] < 0.08]
 finding("Stile", not both, "Stile unterscheidbar (Klangfarbe oder Rhythmus deutlich)",
-        "zu aehnlich: " + ", ".join(f"{a}/{b}" for a, b in both) if both else "kleinster Rhythmus-Abstand %.2f" % min(rd[a, b] for a in range(8) for b in range(a + 1, 8)))
+        "zu aehnlich: " + ", ".join(f"{a}/{b}" for a, b in both) if both else "kleinster Rhythmus-Abstand %.2f" % min(rd[a, b] for a in STY for b in STY if b > a))
 
 # ------------------------------------------------------------------ 3 Regler mit hörbarer Wirkung
 NAV = {"HOME": ["tap ENV", "tap HOME"], "ENV": ["tap ENV"], "SEL": ["tap SEL"], "LFO": ["tap LFO"], "SEQ": ["tap SEQ"]}
@@ -329,11 +331,11 @@ d, log = run("rec_empty", ["wait 6000", "tap REC", "wait 8000", "expect own0 0",
 finding("Rekorder", "FAIL" not in log, "REC ohne Tasten: kein leeres Riff gespeichert", "ok" if "FAIL" not in log else log[-160:])
 # Auto-FX hoch: Stimmen und Chor dürfen nie stehen bleiben (auch über Stilwechsel)
 lines = START + ["tap PLAY", "wait 2000", "tap FX", "spin K2 100"]
-for k in range(6):
-    lines += ["wait 25000", "turn PRESET 1 150"]
+for k in range(7):          # sieben Wechsel: zurück bei Raw (die Nachtwache hat ihren eigenen Chor)
+    lines += ["wait 22000", "turn PRESET 1 150"]
 lines += ["spin K2 -100", "tap FX", "wait 12000", "expect vox 0", "expect choir 0", "wav a.wav", "wait 4000"]
 d, log = run("autofx_long", lines, prelude=False)
-finding("Effekte", "FAIL" not in log, "Auto-FX 100, 150 s, sechs Stilwechsel: danach keine haengende Stimme, kein haengender Chor",
+finding("Effekte", "FAIL" not in log, "Auto-FX 100, 154 s, sieben Stilwechsel: danach keine haengende Stimme, kein haengender Chor",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 # von Hand: Schrei und Growl eingerastet, beide wieder gelöst
 d, log = run("vox_manual", ["wait 6000", "tap FX", "tapkey 22", "wait 1500", "tapkey 23", "wait 1500", "tapkey 23", "wait 300", "tapkey 22", "wait 3000",
@@ -348,6 +350,9 @@ d, log = run("custom_scale", START + ['tap ARP', 'turn K1 3', 'wait 200', 'expec
 finding("Skala", "FAIL" not in log, "Custom-Skala per Tasten: schalten, Grundton bleibt, mind. 3 Toene, Custom ueber ALGORITHM, Speichern, alter Stand, Rezept",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
 finding("Skala", "white ++++++#++++++#++" in log, "Skala-Modus: Grundton hell, Skalentoene mittel, uebrige dunkel", log[log.find("leds:"):][:80] if "leds:" in log else "keine Lichter")
+d, log = run("war_off", START + ["turn PRESET 1 120"] * 6 + ["wait 300", "expect style 7", "turn PRESET 1 120", "wait 300", "expect style 0",
+                                  "turn PRESET -1 120", "wait 300", "turn PRESET -1 120", "wait 300", "expect style 5"], prelude=False)
+finding("Bedienung", "FAIL" not in log, "War abgeschaltet: PRESET springt von Ortho zu Nachtwache und zurueck", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 d, log = run("edit_new", ["wait 9000", "expect part 1", "press EDIT", "wait 1150", "release EDIT", "wait 30", "expect pending 0", "expect part 0"])
 finding("Bedienung", "FAIL" not in log, "EDIT gehalten: neuer Song sofort (nicht vorgemerkt)", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 # D4: der Rekorder schreibt nicht mitten im Spiel in den Flash, sondern erst 3 s danach (oder im Stopp)

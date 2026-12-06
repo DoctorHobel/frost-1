@@ -271,6 +271,28 @@ static void theory_tests(void)
     }
 }
 
+static void journey_tests(void)                 /* Reise: der Stil bleibt immer, Manchmal/Oft verschieben nur die Tonart */
+{
+    char t[120];
+    int k, seen = 0, ok = 1, home;
+    style_set(ST_DSBM); en_set(P_JOURNEY, 3); do_cmds();
+    home = par[P_ROOT];
+    for (k = 0; k < 60; k++) {
+        song_end();
+        if (st_now() != ST_DSBM) ok = 0;
+        if (key_off != 0 && key_off != 3 && key_off != 5 && key_off != 7 && key_off != 10) ok = 0;
+        if (low_root() % 12 != (home + key_off) % 12) ok = 0;
+        seen |= 1 << key_off;
+    }
+    snprintf(t, sizeof t, "Reise Oft, 60 Songs: Stil bleibt DSBM, Tonart nur verwandt (gesehen 0x%x)", seen);
+    check(ok && __builtin_popcount((unsigned)seen) >= 4, t);
+    key_off = 5; en_new_song(0); do_cmds();
+    check(key_off == 0, "Reise: ein neuer Song von Hand beginnt in der Grundtonart");
+    key_off = 7; en_set(P_ROOT, (home + 2) % 12); { int32_t o[512]; en_play(0); en_render(o, 256, 4096); }
+    check(key_off == 0, "Reise: Tonart von Hand gesetzt, die Verschiebung ist weg");
+    en_set(P_JOURNEY, 2);
+}
+
 int main(void)
 {
     float p1 = pitch_of(1.0f), p2 = pitch_of(2.6f);
@@ -290,5 +312,6 @@ int main(void)
     snprintf(t, sizeof t, "Dissonanz: Quinte wird Tritonus (%d -> %d)", a[1] - a[0], b[1] - b[0]);
     check(b[1] - b[0] == 6, t);
     theory_tests();
+    journey_tests();
     return fails ? 1 : 0;
 }

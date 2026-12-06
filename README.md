@@ -1,6 +1,6 @@
 # FROST-1 (BETA)
 
-**Ein Black-Metal-Generator für das M-VAVE FM-1.** Riffs, Drums, Bass und Atmosphäre spielen von selbst, Song für Song, in acht Stilen: Raw, Atmosphärisch, Depressiv, Symphonisch, Blackgaze, Dissonant, War und Dungeon-Synth-Zwischenspiele. Dazu Tremolo-Halten (die Tasten spielen, das Gerät macht die Anschläge), Riff-Rekorder, Arrangeur, 27 Effekte, Album- und Bildmodus.
+**Ein Black-Metal-Generator für das M-VAVE FM-1.** Riffs, Drums, Bass und Atmosphäre spielen von selbst, Song für Song, in sieben Stilen: Raw, Atmosphärisch, Depressiv, Symphonisch, Blackgaze, Dissonant und Dungeon-Synth-Zwischenspiele (War ist vorerst abgeschaltet). Dazu Tremolo-Halten (die Tasten spielen, das Gerät macht die Anschläge), Riff-Rekorder, Arrangeur, 27 Effekte, Album- und Bildmodus.
 
 ![FROST-1 auf dem FM-1](docs/img/screen-song.png)
 

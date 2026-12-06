@@ -54,6 +54,7 @@ int project_save(void);
 int riffs_save(void);
 void project_apply(void);
 void project_style(int st);              /* Stil wechseln: der jetzige wird gemerkt, der neue wie verlassen */
+int style_step(int st, int dir);         /* der nächste wählbare Stil in Richtung dir (War ist abgeschaltet) */
 void project_style_reset(void);          /* der Stil zurück zu seinem Rezept */
 int global_par(int p);                   /* gilt für alle Stile (nicht je Stil gemerkt) */
 

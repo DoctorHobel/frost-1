@@ -86,6 +86,7 @@ int project_load(void)
         riffs_store.magic != RIFFS_MAGIC)
         riffs_defaults();
     for (i = 0; i < EN_NOWN; i++) en_own[i] = riffs_store.own[i];
+    if (!EN_STYLE_ON(proj.par[P_STYLE] % EN_NSTYLES)) project_style(ST_RAW);   /* ein abgeschalteter Stil (War) im Speicher: Raw */
     return rc;
 }
 
@@ -114,10 +115,21 @@ void project_style(int st)
 {
     int p, old = proj.par[P_STYLE] % EN_NSTYLES;
     st = ((st % EN_NSTYLES) + EN_NSTYLES) % EN_NSTYLES;
+    if (!EN_STYLE_ON(st)) st = ST_RAW;
     for (p = 0; p < P_NPARAMS; p++) if (!global_par(p)) proj.slot[old][p] = proj.par[p];
     for (p = 0; p < P_NPARAMS; p++) if (!global_par(p)) proj.par[p] = proj.slot[st][p];
     proj.par[P_STYLE] = (int16_t)st;
     project_apply();
+}
+
+int style_step(int st, int dir)          /* der nächste wählbare Stil (überspringt abgeschaltete) */
+{
+    int i;
+    for (i = 0; i < EN_NSTYLES; i++) {
+        st = ((st + dir) % EN_NSTYLES + EN_NSTYLES) % EN_NSTYLES;
+        if (EN_STYLE_ON(st)) break;
+    }
+    return st;
 }
 
 void project_style_reset(void)

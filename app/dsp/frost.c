@@ -1238,7 +1238,7 @@ static int stop_pending;                 /* STOP: der Takt wird zu Ende gespielt
 static int headphones = 0;                /* bis die Buchse gelesen ist: Lautsprecher (der leise, sichere Weg) */
 static float play_fade = 1.0f;
 static uint32_t song_no;
-volatile uint8_t en_style_req = 0xFF;    /* (UI liest) der Stil, den die Reise wünscht */
+static int key_off, key_home = -1;     /* die Reise: die Tonart des Songs, Halbtöne über P_ROOT (der Stil bleibt immer) */
 
 /* Tasten */
 #define MAXHELD 8
@@ -1276,7 +1276,7 @@ static int low_root(void)                /* der tiefe Grundton (MIDI): die tiefs
 {
     static const int TUNE_LOW[4] = {40, 38, 36, 35};
     int lo = TUNE_LOW[par[P_TUNING] & 3], r = lo;
-    while ((r % 12) != (par[P_ROOT] % 12)) r++;
+    while ((r % 12) != ((par[P_ROOT] + key_off) % 12)) r++;
     return r;
 }
 static const part_t *cur_part(void) { return &parts[part_i < nparts ? part_i : 0]; }
@@ -1575,10 +1575,12 @@ static void song_end(void)
     int j = par[P_JOURNEY];
     if (j == 0) { part_i = 0; bar_i = 0; return; }        /* Aus: der Song von vorn */
     if ((j == 2 && frand() < 0.3f) || (j == 3 && frand() < 0.75f)) {
-        int s = (int)(frand() * (EN_NSTYLES - 1));
-        if (s >= par[P_STYLE]) s++;
-        if (s == ST_NIGHT && frand() < 0.7f) s = ST_RAW;
-        en_style_req = (uint8_t)s;                         /* die Oberfläche setzt das Rezept, der neue Song folgt */
+        /* Manchmal / Oft: der neue Song in einer verwandten Tonart (Grundtonart, Quarte, Quinte, kleine Terz, Ganzton tiefer);
+         * der Stil wechselt nie */
+        static const int8_t MOD[5] = {0, 5, 7, 3, 10};
+        int k;
+        do k = MOD[(int)(frand() * 5.0f) % 5]; while (k == key_off);
+        key_off = k;
     }
     song_start(0);
     step_abs = 0;                                          /* (wir sind schon auf der Eins des neuen Songs) */
@@ -1678,7 +1680,7 @@ static void do_cmds(void)
                 bass.amp = 0.0f;
             }
             break;
-        case C_NEW: song_start(new_seed); break;
+        case C_NEW: key_off = 0; song_start(new_seed); break;
         case C_NEXT: next_req = 1; break;
         case C_PREQ: part_req = (int)a; break;
         case C_BANN: bann = (int)a; break;
@@ -1732,6 +1734,7 @@ static void do_switch(void)
     for (p = 0; p < (int)(sizeof stage_mask / 4); p++) stage_mask[p] = 0;
     sw_armed = 0; en_st.sw_armed = 0; en_st.sw_left = 0;
     en_st.sw_count++;
+    key_off = 0;
     song_start(0);
     step_abs = 0;                                          /* (wir sind schon auf der Eins des neuen Songs) */
 }
@@ -2061,6 +2064,8 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
         for (p = 0; p < P_NPARAMS; p++) par[p] = par_ui[p];
     }
     do_cmds();
+    if ((par[P_ROOT] | par[P_STYLE] << 8) != key_home) { key_home = par[P_ROOT] | par[P_STYLE] << 8; key_off = 0; }   /* Tonart oder Stil von Hand: die Reise beginnt in der Grundtonart */
+    en_st.key_off = (uint8_t)key_off;
     if (sw_armed && !playing) { do_switch(); step_abs = -1; }     /* (nach einem STOP: sofort) */
     if (!playing && play_fade <= 0.0f) {                 /* Ruhe: nichts klingt, nichts wird gerechnet */
         if (!idle) { idle = 1; silence_all(); }

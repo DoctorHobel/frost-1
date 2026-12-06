@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 [ -f app/build/gen/felucca_font.h ] || sh build.sh --host >/dev/null
 G=app/build/gen; O=app/build/emu; mkdir -p $O
 CC="${CLANG:-clang}"
-FL="--target=wasm32 -O2 -ffp-contract=off -std=gnu99 -nostdlib -w -DPLAT_HOST -DPLAT_WEB -DFM1B_BLE=0 -DFM1B_HEADPHONES=1 -Itools/emu_shim -Ibase/host -Ibase/device -Ibase/include -Ibase/lib -Iapp -Iapp/dsp -I$G"
+FL="--target=wasm32 -O2 -ffp-contract=off -std=gnu99 -nostdlib -w -DPLAT_HOST -DPLAT_WEB -DFM1B_BLE=0 -DFM1B_HEADPHONES=1 -DFM1B_CPU2=1 -Itools/emu_shim -Ibase/host -Ibase/device -Ibase/include -Ibase/lib -Iapp -Iapp/dsp -I$G"
 $CC $FL -c app/dsp/frost.c -o $O/frost.o
 $CC $FL -fno-builtin -O1 -c tools/emu_shim/libc.c -o $O/libc.o
 $CC $FL -Wl,--no-entry -Wl,--export-dynamic -Wl,--initial-memory=33554432 -Wl,-z,stack-size=1048576 \
