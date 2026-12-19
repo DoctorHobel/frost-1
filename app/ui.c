@@ -1,0 +1,1382 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 DoctorHobel (FROST-1) */
+/* FROST-1: die Oberfläche. Teil des Unity-Builds (nach der Plattform: gfx.c, announce.c sind in Reichweite).
+ *
+ * Bildschirm 240 x 240: Kopf (28), Seite (144), Regler (68).
+ * HOME Song -> Album -> Bild | ENV Gitarren 1/2 | ARP Spielen / Rekorder | LFO Bass | SEQ Drums 1/2 | SEL Raum
+ * GLO Setup 1/2 -> Anleitung | FX Effekte (Tasten = Effekte) | ALGORITHM Akkordfolge | PRESETS Stil | SELECT Seite
+ * (HOME halten + SELECT: Tempo) | PLAY spielt/ruht | REC Riff aufnehmen | EDIT tippen: Bann, halten: neuer Song
+ * SAVE tippen: speichern, halten: Stil zurück | OCT-/OCT+ Oktave der Tasten und der Lead */
+
+enum { V_SONG, V_ALBUM, V_PIC, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_ROOM, V_SETUP, V_SETUP2,
+       V_GUIDE, V_FX, V_N };
+#define UP_PIC (-1)                      /* Einstellungen der Oberfläche (nicht der Engine) */
+#define UP_LEDS (-2)
+#define UP_SLOT (-3)
+#define UP_NONE (-9)
+static const int8_t PAGE_PAR[V_N][4] = {
+    {P_TEMPO, P_RAGE, P_KVLT, P_CHAOS},          /* Song */
+    {P_JOURNEY, UP_SLOT, UP_NONE, UP_NONE},      /* Album */
+    {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* Bild */
+    {P_GAIN, P_CHAR, P_TREM, P_DOUBLE},          /* Gitarren */
+    {P_GLVL, P_LEAD, P_LLVL, P_LOCT},            /* Gitarren 2 */
+    {P_KEYS, P_VOICING, P_KRATE, P_OWN},         /* Spielen */
+    {P_RECLEN, P_OWN, UP_NONE, UP_NONE},         /* Rekorder */
+    {P_BLVL, P_BDEC, P_BCUT, P_BENV},            /* Bass */
+    {P_ROOT, P_TUNING, P_MINOR, P_SCALE},        /* Tonart (LFO, zweite Seite; je Stil gemerkt) */
+    {P_DLVL, P_KTUNE, P_KDEC, P_KCLICK},         /* Drums */
+    {P_SNARE, P_CYM, P_FILLS, P_HUMAN},          /* Drums 2 */
+    {P_REV, P_SIZE, P_ATMO, P_WIND},             /* Raum */
+    {P_SPEAKER, P_SWITCH, UP_PIC, UP_LEDS},      /* Setup (nur das Gerät) */
+    {P_SLEEP, UP_NONE, UP_NONE, UP_NONE},        /* Setup 2 */
+    {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* Anleitung */
+    {P_FXLVL, P_FXAUTO, P_VOX, P_FXREV},         /* Effekte */
+};
+static const char *const PAGE_NAME[V_N] = {"SONG", "ALBUM", "MOOD", "GUITARS", "GUITARS 2", "PERFORM", "RIFF RECORDER",
+    "BASS", "KEY", "DRUMS", "DRUMS 2", "ROOM AND ATMO", "SETUP", "SETUP 2", "GUIDE", "EFFECTS"};
+/* SELECT blättert durch diese */
+static const uint8_t PAGE_ORDER[] = {V_SONG, V_ALBUM, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_ROOM,
+                                     V_SETUP, V_SETUP2, V_FX};
+
+static const char *help_of(int p)
+{
+    switch (p) {
+    case P_TEMPO: return "Beats per minute. Hold HOME + SELECT works anywhere.";
+    case P_RAGE: return "One knob for all: silence, calm, song, harder, frenzy.";
+    case P_KVLT: return "From clean production to basement demo: tape, bits, noise.";
+    case P_CHAOS: return "How wildly riffs and songs change.";
+    case P_GAIN: return "Distortion of the rhythm guitars.";
+    case P_CHAR: return "Thin and shrieking (left) to full and wide (right).";
+    case P_TREM: return "How fast the generator picks.";
+    case P_DOUBLE: return "How differently the left and right guitars play.";
+    case P_GLVL: return "Volume of the rhythm guitars.";
+    case P_LEAD: return "How often the lead guitar plays a melody.";
+    case P_LLVL: return "Volume of the lead guitar.";
+    case P_LOCT: return "Octave of the lead and the keys. Also OCT- / OCT+.";
+    case P_KEYS: return "Hold: guitars pick. Lead: melody. Arranger: song parts. Scale: a key toggles its note.";
+    case P_SCALE: return "Scale of the riffs (part of the style). Custom: your own notes (key mode Scale).";
+    case P_PROG: return "ALGORITHM: chord progression of the style. Auto = each riff its own.";
+    case P_VOICING: return "One finger = one chord: power, minor, open (sus2). Exact: just the keys.";
+    case P_KRATE: return "Picking speed while holding.";
+    case P_OWN: return "How often the generator uses your recorded riffs.";
+    case P_RECLEN: return "REC records this many bars from the next downbeat.";
+    case P_BLVL: return "Volume of the bass.";
+    case P_BDEC: return "How fast each bass note fades.";
+    case P_BCUT: return "Base brightness of the bass.";
+    case P_BENV: return "How far the filter opens on the attack: the snap.";
+    case P_DLVL: return "Volume of the drums.";
+    case P_KTUNE: return "Kick tuning. Lower = more punch, more boom.";
+    case P_KDEC: return "Kick length. Short = dry and fast.";
+    case P_KCLICK: return "The kick's click (triggered metal sound).";
+    case P_SNARE: return "Snare: noisy (left) to tonal (right).";
+    case P_CYM: return "How much cymbal: ride, crashes.";
+    case P_FILLS: return "How often a fill comes at the end of a part.";
+    case P_HUMAN: return "How human the hit strength varies.";
+    case P_REV: return "Reverb on guitars and drums.";
+    case P_SIZE: return "Size of the room. Small = rehearsal room, large = cathedral.";
+    case P_ATMO: return "Synth pad in intros, bridges and quiet parts.";
+    case P_WIND: return "Wind in the background.";
+    case P_ROOT: return "Key of the riffs (per style).";
+    case P_MINOR: return "On: every chord is minor. Off: chords from the scale.";
+    case P_TUNING: return "Guitars tuned down: E, D, C, B.";
+    case P_SPEAKER: return "Auto: own sound for the speaker, full on headphones.";
+    case P_SLEEP: return "Nightwatch: fades out after this time.";
+    case P_JOURNEY: return "After the song: Off = from the top, Stay = new song, Sometimes/Often = also a new key. The style stays.";
+    case P_FXLVL: return "Volume of the effects.";
+    case P_FXAUTO: return "How often effects come by themselves.";
+    case P_VOX: return "Volume of scream, growl, whisper.";
+    case P_FXREV: return "Reverb on effects and voices.";
+    case UP_PIC: return "The mood screen appears when nothing is touched.";
+    case P_SWITCH: return "Style, progression, new song: when the change comes.";
+    case UP_LEDS: return "Lights of the keys and buttons.";
+    case UP_SLOT: return "Slot for stored songs. SAVE stores, EDIT loads.";
+    default: return "";
+    }
+}
+
+/* ================================================================== Zustand */
+static struct {
+    int view, last_main;
+    char msg[2][28];
+    uint32_t msg_until;
+    uint32_t keys, btn;
+    uint32_t edit_t, save_t, fx_t;           /* wann gedrückt (0: nicht oder schon gehandelt) */
+    uint32_t page_t; int page_btn, page_from; /* eine Seitentaste: wann gedrückt, welche, die Seite davor (halten: zurück) */
+    int fx_used;
+    uint32_t key_t[NKEYS];                   /* FX: wann die Taste kam */
+    uint32_t fx_latched;                     /* FX: eingerastet */
+    uint8_t key_fx[NKEYS];                   /* FX: die Taste hält diesen Effekt (+1), 0 keiner */
+    uint8_t key_unlatch[NKEYS];
+    int knob_hi, knob_hi_par;                /* zuletzt gedrehter Regler (für die Hilfe) */
+    uint32_t knob_t[4];
+    uint32_t enc_t[4];
+    int dirty, riffs_dirty;
+    uint32_t touch_t;                        /* zuletzt berührt (das Bild kommt danach) */
+    uint32_t style_t;                        /* PRESETS gedreht: der neue Song kommt kurz danach */
+    uint32_t stop_t;                         /* STOP gedrückt (ein zweiter Druck kurz danach startet nicht neu) */
+    int fav_slot;
+    uint32_t seed_shown;
+    int redraw;
+    uint32_t last_draw;
+    int hp;
+    int splash;                              /* der Splash läuft */
+    uint32_t splash_t0, splash_fade_t, splash_fade_len;
+    uint32_t face_t, face_next;              /* Mood-Screen: der letzte Blitz, der nächste */
+    uint32_t pic_t0, face_n;                 /* (Test) seit wann der Mood-Screen steht, wie viele Blitze seitdem */
+    int pend_style, pend_prog, pend_new;     /* vorgemerkt (-1 / 0: nichts) */
+    uint32_t pend_t;                         /* zuletzt gewählt (nach 1,5 s Ruhe wird scharf geschaltet) */
+    int pend_armed;
+    int pic_from;                            /* aus welcher Seite der Mood-Screen kam (FX: die Tasten bleiben Effekte) */
+    uint32_t riffs_save_t;                   /* ein neues Riff wartet aufs Speichern (0: keins) */
+    uint32_t cpu_peak, cpu_now, cpu_t;       /* Rechenlast: jetzt, Spitze seit dem Start */
+    uint16_t sw_seen, sw_total;              /* Wechsel der Engine, die die Oberfläche schon kennt; 16tel beim Scharfschalten */
+} ui;
+
+static void t_cat(char *d, const char *s) { while (*d) d++; while (*s) *d++ = *s++; *d = 0; }
+static void t_int(char *b, int v)
+{
+    char t[12]; int n = 0; unsigned u = (unsigned)(v < 0 ? -v : v);
+    do t[n++] = (char)('0' + u % 10u); while ((u /= 10u) && n < 11);
+    if (v < 0) *b++ = '-';
+    while (n) *b++ = t[--n];
+    *b = 0;
+}
+
+void ui_say(const char *a, const char *b)
+{
+    int i;
+    for (i = 0; i < 27 && a && a[i]; i++) ui.msg[0][i] = a[i];
+    ui.msg[0][i] = 0;
+    for (i = 0; i < 27 && b && b[i]; i++) ui.msg[1][i] = b[i];
+    ui.msg[1][i] = 0;
+    ui.msg_until = plat_ms() + 1500u;
+    ui.redraw = 1;
+    if (ann_on()) ann_say(ui.msg[0], ui.msg[1], ANN_NOW);
+}
+
+static int par_get(int p)
+{
+    if (p >= 0) return proj.par[p];
+    if (p == UP_PIC) return proj.pic_after;
+    if (p == UP_LEDS) return proj.leds;
+    if (p == UP_SLOT) return ui.fav_slot;
+    return 0;
+}
+static void par_range(int p, int *lo, int *hi)
+{
+    if (p >= 0) { *lo = en_param_info(p)->lo; *hi = en_param_info(p)->hi; return; }
+    *lo = 0;
+    *hi = p == UP_PIC ? 4 : p == UP_LEDS ? 1 : p == UP_SLOT ? NFAV - 1 : 0;
+}
+static const char *par_name(int p)
+{
+    if (p >= 0) return en_param_info(p)->name;
+    return p == UP_PIC ? "Mood after" : p == UP_LEDS ? "Lights" : p == UP_SLOT ? "Slot" : "";
+}
+static void par_text(int p, int v, char *b)
+{
+    static const char *const PIC[5] = {"Never", "10 s", "30 s", "1 min", "3 min"};
+    if (p >= 0) { en_param_text(p, v, b); return; }
+    b[0] = 0;
+    if (p == UP_PIC) t_cat(b, PIC[v % 5]);
+    else if (p == UP_LEDS) t_cat(b, v ? "On" : "Off");
+    else if (p == UP_SLOT) t_int(b, v + 1);
+}
+static void par_set(int p, int v)
+{
+    int lo, hi;
+    par_range(p, &lo, &hi);
+    v = v < lo ? lo : v > hi ? hi : v;
+    if (p >= 0) {
+        if (proj.par[p] == v) return;
+        proj.par[p] = (int16_t)v;
+        en_set(p, v);
+        if (p == P_KEYS) en_keys_off();
+    } else if (p == UP_PIC) proj.pic_after = (uint8_t)v;
+    else if (p == UP_LEDS) proj.leds = (uint8_t)v;
+    else if (p == UP_SLOT) ui.fav_slot = v;
+    if (p != UP_SLOT) ui.dirty = 1;
+    ui.redraw = 1;
+}
+
+static const char *const ARR_NAME[10] = {"Intro", "Riff A", "Riff B", "Riff C", "Bridge", "Climax", "Outro",
+                                         "Next", "Loop", "New song"};
+
+/* ================================================================== Logo-Generator */
+/* der Songtitel in Dornen: der Text, dann Stacheln nach oben und unten, symmetrisch zur Mitte, aus dem Seed */
+#define LOGO_W 240
+#define LOGO_H 96
+static uint8_t logo_bits[LOGO_H][LOGO_W / 8];
+static uint32_t logo_seed = 0xFFFFFFFFu;
+static int logo_px(int x, int y) { return (unsigned)x < LOGO_W && (unsigned)y < LOGO_H && (logo_bits[y][x >> 3] >> (x & 7) & 1); }
+static void logo_set(int x, int y) { if ((unsigned)x < LOGO_W && (unsigned)y < LOGO_H) logo_bits[y][x >> 3] |= (uint8_t)(1u << (x & 7)); }
+static void logo_line(int x0, int y0, int x1, int y1)
+{
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1, dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy, guard = 400;
+    while (guard--) {
+        logo_set(x0, y0);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+static uint32_t lrng;
+static int lr(int n) { lrng ^= lrng << 13; lrng ^= lrng >> 17; lrng ^= lrng << 5; return n > 0 ? (int)(lrng % (uint32_t)n) : 0; }
+/* ein Dorn: unten breit, oben spitz, leicht geneigt; manchmal mit Seitenast */
+static void logo_spike(int x, int y, int len, int dir, int lean, int thick)
+{
+    int k, j;
+    for (k = 0; k < len; k++) {
+        int xx = x + (lean * k) / (len > 0 ? len : 1), yy = y + dir * k;
+        int w = thick - (thick * k) / (len > 0 ? len : 1);
+        if (w < 1) w = 1;
+        for (j = 0; j < w; j++) logo_set(xx - w / 2 + j, yy);
+    }
+    if (len > 10 && lr(3) == 0) {
+        int b = len / 2 + lr(len / 4 + 1), bx = x + (lean * b) / len, by = y + dir * b, side = lr(2) ? 1 : -1;
+        logo_line(bx, by, bx + side * (3 + lr(4)), by + dir * (3 + lr(4)));
+    }
+}
+static int logo_col(int x, int *top, int *bot)
+{
+    int y;
+    *top = *bot = -1;
+    for (y = 0; y < LOGO_H; y++) if (logo_px(x, y)) { if (*top < 0) *top = y; *bot = y; }
+    return *top >= 0;
+}
+static void logo_make(const char *title, uint32_t seed)
+{
+    const felucca_font_t *f = &FONT_L;
+    char l1[28], l2[28];
+    int x, y, i, n = 0, cx = LOGO_W / 2;
+    for (y = 0; y < LOGO_H; y++) for (x = 0; x < LOGO_W / 8; x++) logo_bits[y][x] = 0;
+    while (title[n] && n < 27) n++;
+    for (i = 0; i < n; i++) l1[i] = title[i];
+    l1[n] = 0; l2[0] = 0;
+    if (text_w(f, l1) > 216) {                         /* zu lang: zwei Zeilen, an der Lücke nahe der Mitte */
+        int best = -1, k;
+        for (k = 1; k < n - 1; k++) if (title[k] == ' ' && (best < 0 || (k > n / 2 ? k - n / 2 : n / 2 - k) < (best > n / 2 ? best - n / 2 : n / 2 - best))) best = k;
+        if (best > 0) {
+            for (k = 0; k < best; k++) l1[k] = title[k];
+            l1[best] = 0;
+            for (k = best + 1; k < n; k++) l2[k - best - 1] = title[k];
+            l2[n - best - 1] = 0;
+        }
+        if (text_w(f, l1) > 216 || text_w(f, l2) > 216) f = &FONT_M;
+    }
+    int lines = l2[0] ? 2 : 1, lh = (int)f->h, gap = 2;
+    int ty = (LOGO_H - lines * lh - (lines - 1) * gap) / 2;
+    cv_begin(LOGO_W, LOGO_H, C_BLACK);
+    cv_text((LOGO_W - text_w(f, l1)) / 2, ty, f, l1, C_WHITE);
+    if (lines == 2) cv_text((LOGO_W - text_w(f, l2)) / 2, ty + lh + gap, f, l2, C_WHITE);
+    for (y = 0; y < LOGO_H; y++)
+        for (x = 0; x < LOGO_W - 1; x++)                /* fetter: jeder Pixel auch einen rechts daneben */
+            if (cv_px[y * LOGO_W + x] != swap16(C_BLACK)) { logo_set(x, y); logo_set(x + 1, y); }
+    lrng = seed * 2654435761u + 12345u;
+    int x0 = LOGO_W, x1 = 0, t0, b0;
+    for (x = 0; x < LOGO_W; x++) if (logo_col(x, &t0, &b0)) { if (x < x0) x0 = x; x1 = x; }
+    if (x1 <= x0) { logo_seed = seed; return; }
+    /* Zacken an den Kanten der Striche: das Ausgefranste */
+    for (y = 1; y < LOGO_H - 1; y++)
+        for (x = x0; x <= cx; x++)
+            if (logo_px(x, y) && !logo_px(x - 1, y) && lr(100) < 9) {
+                int mx = 2 * cx - x;
+                logo_set(x - 1, y); logo_set(x - 2, y - 1);
+                if (logo_px(mx, y)) { logo_set(mx + 1, y); logo_set(mx + 2, y - 1); }
+            }
+    /* Dornen nach oben und unten: links gewürfelt, rechts gespiegelt; außen länger, in der Mitte eine Krone */
+    for (x = x0; x <= cx; x += 2) {
+        int top, bot, k;
+        if (!logo_col(x, &top, &bot) || lr(100) > 55) continue;
+        float edge = (float)(cx - x) / (float)(cx - x0 + 1);
+        int up_len = 5 + lr(9) + (int)(26.0f * edge * edge) + (cx - x < 10 ? 10 : 0);
+        int dn_len = 3 + lr(7) + (int)(14.0f * edge);
+        int lean = -(lr(4) + (int)(5.0f * edge));
+        int up = lr(100) < 75, dn = lr(100) < 40, thick = 2 + lr(2);
+        for (k = 0; k < 2; k++) {
+            int xx = k ? 2 * cx - x : x, ll = k ? -lean : lean, tt, bb;
+            if (k && !logo_col(xx, &tt, &bb)) continue;
+            if (k) { top = tt; bot = bb; }
+            if (up) logo_spike(xx, top - 1, up_len, -1, ll, thick);
+            if (dn) logo_spike(xx, bot + 1, dn_len, 1, ll / 2, thick);
+        }
+    }
+    /* Speere zu beiden Seiten aus der Mitte der Schrift */
+    {
+        int ym = ty + lh / 2, len = 10 + lr(14), k;
+        for (k = 0; k < len; k++) { logo_set(x0 - k, ym); logo_set(x1 + k, ym); if (k < len / 2) { logo_set(x0 - k, ym + 1); logo_set(x1 + k, ym + 1); } }
+        logo_spike(x0 - len, ym, 6, -1, -3, 2); logo_spike(x0 - len, ym + 1, 5, 1, -3, 2);
+        logo_spike(x1 + len, ym, 6, -1, 3, 2); logo_spike(x1 + len, ym + 1, 5, 1, 3, 2);
+    }
+    logo_seed = seed;
+}
+static void logo_draw(int oy, uint16_t c)
+{
+    int x, y;
+    for (y = 0; y < LOGO_H; y++)
+        for (x = 0; x < LOGO_W; x++)
+            if (logo_bits[y][x >> 3] >> (x & 7) & 1) cv_pset(x, oy + y, c);
+}
+
+/* das Logo doppelt so groß, um die Mitte (cy: wohin die Mitte des Logos kommt) */
+static void logo_draw2(int cy, uint16_t c)
+{
+    int x, y;
+    for (y = 0; y < LOGO_H; y++)
+        for (x = 0; x < LOGO_W; x++)
+            if (logo_bits[y][x >> 3] >> (x & 7) & 1) {
+                int sx = 120 + (x - LOGO_W / 2) * 2, sy = cy + (y - LOGO_H / 2) * 2;
+                cv_pset(sx, sy, c); cv_pset(sx + 1, sy, c); cv_pset(sx, sy + 1, c); cv_pset(sx + 1, sy + 1, c);
+            }
+}
+
+/* ================================================================== Mood-Screen und Splash: gefrorener Wald */
+/* Schnee, Mond, Wald. Ab und an blitzt ein Corpse-Paint-Gesicht auf (eine zufällige der Figuren, faces.h) und blendet aus.
+ * Der Splash nach dem Einschalten ist dieselbe Szene mit dem FROST-Logo, Doctor Hobel und der Version. */
+#include "faces.h"
+#define NSNOW 90
+static struct { int16_t x, y; uint8_t s; } snow[NSNOW];
+static uint32_t pic_frame;
+static uint8_t ridge[240], trees[240];
+static int sc_gain = 256;                /* Helligkeit der ganzen Szene (Ein- und Ausblenden), 0..256 */
+static uint16_t gc(int r, int g, int b) { return RGB(r * sc_gain >> 8, g * sc_gain >> 8, b * sc_gain >> 8); }
+static void pic_init(void)
+{
+    int i, x;
+    lrng = 777u;
+    for (i = 0; i < NSNOW; i++) { snow[i].x = (int16_t)lr(240); snow[i].y = (int16_t)lr(240); snow[i].s = (uint8_t)(1 + lr(3)); }
+    int h = 120;
+    for (x = 0; x < 240; x++) { h += lr(7) - 3; if (h < 95) h = 95; if (h > 150) h = 150; ridge[x] = (uint8_t)h; }
+    for (x = 0; x < 240; x++) trees[x] = 0;
+    for (i = 0; i < 26; i++) {                         /* Tannen: Dreiecke aus Stufen */
+        int tx = lr(240), th = 34 + lr(56), k, tier = 7 + lr(4);
+        for (k = 0; k < th; k++) {                     /* eine Tanne: Stufen, jede unten breiter, oben spitz */
+            int t2 = k % tier;
+            int half = (int)((float)(th - k) * 0.26f * (1.0f - 0.5f * (float)t2 / (float)tier)) + (k < 4 ? 1 : 0);
+            int xx;
+            for (xx = tx - half; xx <= tx + half; xx++) if ((unsigned)xx < 240 && k + 1 > trees[xx]) trees[xx] = (uint8_t)(k + 1);
+        }
+    }
+}
+/* eine Figur in das Band (Zeilen y0 .. y0+hh), über das, was schon da ist: a 0..256 (4 Bit je Pixel, 0 durchsichtig) */
+static void face_band(int fi, int a, int fx, int fy, int y0, int hh)
+{
+    int y, x;
+    if (a <= 0 || fi < 0 || fi >= FACE_N) return;
+    for (y = 0; y < hh; y++) {
+        int fyy = y0 + y - fy;
+        if (fyy < 0 || fyy >= FACE_H) continue;
+        for (x = 0; x < FACE_W; x++) {
+            int q = FACES[fi][fyy][x >> 1] >> ((x & 1) * 4) & 15, sx = fx + x;
+            if (!q || (unsigned)sx >= 240u) continue;
+            uint16_t c = swap16(cv_px[y * 240 + sx]);
+            int br = (c >> 11) << 3, bg = ((c >> 5) & 63) << 2, bb = (c & 31) << 3, v = ((q - 1) * 255 / 14) * sc_gain >> 8;
+            int r = br + ((v - br) * a >> 8), g = bg + ((v - bg) * a >> 8), b = bb + ((v + (q > 12 ? 6 : 0) - bb) * a >> 8);
+            cv_pset(sx, y, RGB(r < 0 ? 0 : r > 255 ? 255 : r, g < 0 ? 0 : g > 255 ? 255 : g, b < 0 ? 0 : b > 255 ? 255 : b));
+        }
+    }
+}
+/* der Blitz eines Gesichts: schnell da, kurz stehen, langsam weg (ms seit dem Blitz) */
+static int flash_a(uint32_t dt)
+{
+    if (dt < 40u) return (int)(dt * 256u / 40u);
+    if (dt < 220u) return 256;
+    if (dt < 1500u) return 256 - (int)((dt - 220u) * 256u / 1280u);
+    return 0;
+}
+/* die Szene: face (-1 keins) mit Stärke fa, splash: Logo und Text */
+static void scene_draw(int face, int fa, int splash)
+{
+    int band, x, y, i;
+    float lvl = en_st.out_level, flash = en_st.crash_glow;
+    int storm = splash ? 2 : en_st.feel == FE_BLAST ? 3 : en_st.feel == FE_NONE ? 1 : 2;
+    pic_frame++;
+    for (i = 0; i < NSNOW; i++) {                      /* Schnee: dichter und schneller, je wilder die Musik */
+        snow[i].y = (int16_t)(snow[i].y + snow[i].s * storm);
+        snow[i].x = (int16_t)(snow[i].x + (storm > 2 ? 2 : (int)(pic_frame & 1)));
+        if (snow[i].y >= 240) { snow[i].y = 0; snow[i].x = (int16_t)lr(240); }
+        if (snow[i].x >= 240) snow[i].x = 0;
+    }
+    int lit = flash > 0.3f || fa > 230;                /* Becken oder der Blitz des Gesichts: der Himmel hellt auf */
+    uint16_t sky = lit ? gc(60, 64, 78) : gc(8, 10, 16);
+    for (band = 0; band < 3; band++) {
+        int y0 = band * 96, hh = band == 2 ? 48 : 96;
+        cv_begin(240, (uint32_t)hh, sky);
+        for (y = 0; y < hh && !splash; y++) {          /* Mond (nicht hinter dem Logo des Splash) */
+            int yy = y0 + y, dy = yy - 52;
+            for (x = 160; x < 216; x++) { int dx = x - 188; if (dx * dx + dy * dy < 22 * 22) cv_pset(x, y, gc(214, 218, 226)); }
+        }
+        for (y = 0; y < hh; y++) {                     /* Nebel: ein helles Band, das wandert */
+            int yy = y0 + y;
+            if (yy > 118 && yy < 150 && ((yy + (int)(pic_frame / 3)) & 3) == 0)
+                for (x = (int)(pic_frame % 9); x < 240; x += 9) cv_pset(x, y, gc(70, 76, 90));
+        }
+        for (x = 0; x < 240; x++) {                    /* Berge und Wald */
+            int r = ridge[x], tt = 240 - trees[x];
+            for (y = 0; y < hh; y++) {
+                int yy = y0 + y;
+                if (yy >= tt) cv_pset(x, y, gc(2, 3, 5));
+                else if (yy >= r) cv_pset(x, y, gc(22, 26, 36));
+            }
+        }
+        if (face >= 0) face_band(face, fa, (240 - FACE_W) / 2, 240 - FACE_H, y0, hh);   /* die Figur steht unten in der Mitte */
+        for (i = 0; i < NSNOW; i++) {                  /* Schnee (vor dem Gesicht) */
+            int yy = snow[i].y - y0;
+            if (yy >= 0 && yy < hh) { cv_pset(snow[i].x, yy, gc(255, 255, 255)); if (snow[i].s > 2) cv_pset(snow[i].x + 1, yy, gc(180, 184, 196)); }
+        }
+        if (splash) {
+            logo_draw2(54 - y0, gc(236, 238, 244));
+            if (band == 2) {
+                static const char *const L1 = "DOCTOR HOBEL";
+                char v[24] = "VERSION ";
+                t_cat(v, FR_VERSION);
+                cv_text((240 - text_w(&FONT_S, L1)) / 2, 14, &FONT_S, L1, gc(220, 224, 232));
+                cv_text((240 - text_w(&FONT_XS, v)) / 2, 32, &FONT_XS, v, gc(120, 126, 140));
+            }
+        } else if (band == 2) {                        /* Pegel als dünne Linie ganz unten */
+            int w = (int)(lvl * 240.0f);
+            cv_rect(0, 46, w > 240 ? 240 : w, 2, gc(90, 96, 110));
+        }
+        cv_blit(0, (uint32_t)y0);
+    }
+}
+static void pic_draw(void)                       /* der Mood-Screen */
+{
+    uint32_t now = plat_ms();
+    static int face = 1;
+    /* 2 bis 3 Blitze in 10 s: alle 3,3 bis 5 s (ein Blitz dauert 1,5 s); ein Crash darf ihn vorziehen */
+    if (!ui.face_next) { ui.face_next = now + 800u + (uint32_t)lr(1200); ui.pic_t0 = now; ui.face_n = 0; }
+    if (now >= ui.face_next || (en_st.crash_glow > 0.85f && now - ui.face_t > 3300u && lr(100) < 40)) {
+        int f = 1 + lr(FACE_N - 1);                          /* ein Blitz: irgendeine Figur (nicht die vom letzten Mal) */
+        if (f == face) f = f % (FACE_N - 1) + 1;
+        face = f;
+        ui.face_t = now; ui.face_n++;
+        ui.face_next = now + 3300u + (uint32_t)lr(1700);
+    }
+    sc_gain = 256;
+    scene_draw(face, ui.face_t ? flash_a(now - ui.face_t) : 0, 0);
+}
+/* der Splash: einblenden, zwei Blitze, nach 4,6 s ausblenden (eine Taste: sofort, schnell) */
+#define SPLASH_MS 4600u
+static void splash_draw(void)
+{
+    uint32_t now = plat_ms(), t = now - ui.splash_t0;
+    int g = t < 500u ? (int)(t * 256u / 500u) : 256, fa = 0;
+    if (ui.splash_fade_t) {
+        uint32_t f = now - ui.splash_fade_t;
+        g = f >= ui.splash_fade_len ? 0 : g * (int)(ui.splash_fade_len - f) / (int)ui.splash_fade_len;
+    }
+    if (t >= 1300u) fa = flash_a(t - 1300u);
+    if (t >= 3300u) fa = flash_a(t - 3300u) * 3 / 4;
+    sc_gain = g;
+    scene_draw(0, fa, 1);
+    sc_gain = 256;
+}
+
+/* der Songtitel: aus Seed und Stil des Songs, hier gemacht (die Engine schreibt ihn nicht, kein halber Titel) */
+static const char *song_title(void)
+{
+    static char t[32];
+    static uint32_t seed = 0xFFFFFFFFu;
+    static int st = -1;
+    if (en_st.seed != seed || en_st.song_style != st) {
+        seed = en_st.seed; st = en_st.song_style;
+        en_title(seed, st, t, sizeof t);
+    }
+    return t;
+}
+
+/* ================================================================== der vorgemerkte Wechsel */
+/* PRESETS (Stil), ALGORITHM (Akkordfolge) und ein neuer Song (EDIT halten, Arrangeur) während der Wiedergabe: erst vormerken,
+ * nach 1,5 s ohne weiteres Drehen scharf schalten, die Engine wechselt am Wechselpunkt (Setup 2: Wechsel) auf der Eins. */
+static int pend_any(void) { return ui.pend_style >= 0 || ui.pend_prog >= 0 || ui.pend_new; }
+static void pend_clear(void) { ui.pend_style = -1; ui.pend_prog = -1; ui.pend_new = 0; ui.pend_armed = 0; }
+static int ui_root(void);
+/* die Folge v des Stils st als Akkordnamen ("Em Fm Em Dm"), mit Dur/Moll aus der Skala des Stils */
+static void prog_label(int st, int v, char *b, int n)
+{
+    const int16_t *q = st == proj.par[P_STYLE] % EN_NSTYLES ? proj.par : proj.slot[st % EN_NSTYLES];
+    uint16_t m = q[P_SCALE] == SC_CUSTOM ? (uint16_t)q[P_CMASK] : en_scale_mask(q[P_SCALE]);
+    int root = st == proj.par[P_STYLE] % EN_NSTYLES ? ui_root() : q[P_ROOT] % 12;   /* (die klingende Tonart) */
+    en_prog_text(st, v, m, q[P_MINOR], root, b, n);
+}
+static void prog_say(int st, int v)
+{
+    char a[12], b[28];
+    a[0] = 0;
+    if (v <= 0) t_cat(a, "PROG"); else { char n[4]; t_cat(a, "PROG "); t_int(n, v); t_cat(a, n); }
+    if (v <= 0) { b[0] = 0; t_cat(b, "AUTO"); } else prog_label(st, v, b, sizeof b);
+    ui_say(a, b);
+}
+static void pend_cancel(void) { if (ui.pend_armed) en_switch_cancel(); pend_clear(); }
+static void pend_touch(void)             /* gewählt: (wieder) warten */
+{
+    if (ui.pend_armed) { en_switch_cancel(); ui.pend_armed = 0; }
+    ui.pend_t = plat_ms();
+    ui.redraw = 1;
+}
+static void pend_arm(void)
+{
+    int16_t t[P_NPARAMS];
+    int p, st = ui.pend_style;
+    for (p = 0; p < P_NPARAMS; p++) t[p] = proj.par[p];
+    if (st >= 0 && st != proj.par[P_STYLE] % EN_NSTYLES)
+        for (p = 0; p < P_NPARAMS; p++) if (!global_par(p)) t[p] = proj.slot[st][p];
+    if (st >= 0) t[P_STYLE] = (int16_t)st;
+    if (ui.pend_prog >= 0) t[P_PROG] = (int16_t)ui.pend_prog;
+    for (p = 0; p < P_NPARAMS; p++) if (t[p] != proj.par[p]) en_stage(p, t[p]);
+    en_switch();
+    ui.pend_armed = 1;
+    ui.sw_total = 0;
+    ui.redraw = 1;
+}
+static void pend_done(void)              /* die Engine hat gewechselt: die Oberfläche übernimmt die Werte */
+{
+    if (ui.pend_style >= 0 && ui.pend_style != proj.par[P_STYLE] % EN_NSTYLES) project_style(ui.pend_style);
+    if (ui.pend_prog >= 0) { proj.par[P_PROG] = (int16_t)ui.pend_prog; en_set(P_PROG, ui.pend_prog); }
+    if (ui.pend_prog >= 0 && ui.pend_style < 0) { ui.dirty = 1; prog_say(proj.par[P_STYLE] % EN_NSTYLES, proj.par[P_PROG]); }
+    else if (ui.pend_style >= 0) { ui.dirty = 1; ui_say(EN_STYLE_NAME[proj.par[P_STYLE] % EN_NSTYLES], ""); }
+    else ui_say("NEW SONG", "");
+    pend_clear();
+}
+
+/* ================================================================== Zeichnen */
+static void draw_header(void)
+{
+    char t[40];
+    uint32_t now = plat_ms();
+    cv_begin(240, 28, C_BLACK);
+    if (pend_any()) {                                    /* vorgemerkt: was kommt, und der Countdown */
+        int st = ui.pend_style >= 0 ? ui.pend_style : proj.par[P_STYLE] % EN_NSTYLES;
+        int x = cv_text(6, 6, &FONT_B, ui.pend_new && ui.pend_style < 0 && ui.pend_prog < 0 ? "NEW" : EN_STYLE_SHORT[st], C_WHITE);
+        if (ui.pend_prog >= 0) { char pl[28]; prog_label(st, ui.pend_prog, pl, sizeof pl); x = cv_text(x + 6, 9, &FONT_S, pl, C_HI); }
+        else if (ui.pend_new && ui.pend_style < 0) x = cv_text(x + 6, 9, &FONT_S, "SONG", C_HI);
+        if (!ui.pend_armed) {                            /* noch am Wählen: der Balken füllt sich in 1,5 s */
+            uint32_t d = now - ui.pend_t;
+            int w = d >= 1500u ? 228 : (int)(d * 228u / 1500u);
+            cv_text(236 - text_w(&FONT_XS, "PICK"), 9, &FONT_XS, "PICK", C_GRAY);
+            cv_rect(6, 24, w, 2, C_DIM);
+        } else {                                         /* scharf: Schläge bis zum Wechsel */
+            char t[8];
+            int left = en_st.sw_left, beats = (left + 3) / 4, tot = ui.sw_total ? ui.sw_total : 1;
+            if (!en_st.playing) beats = 0;
+            t[0] = 0; t_int(t, beats);
+            int w = text_w(&FONT_B, t);
+            cv_text(236 - w, 5, &FONT_B, t, (beats <= 1 && (now / 120u & 1u)) ? C_WHITE : C_HI);
+            cv_text(236 - w - 6 - text_w(&FONT_XS, "IN"), 10, &FONT_XS, "IN", C_GRAY);
+            int done = tot - left; if (done < 0) done = 0;
+            cv_rect(6, 24, 228 * done / tot, 3, C_HI);
+        }
+        cv_rect(0, 27, 240, 1, C_LINE);
+        cv_blit(0, 0);
+        return;
+    }
+    if (now < ui.msg_until) {
+        int x = cv_text(6, 6, &FONT_B, ui.msg[0], C_WHITE);
+        cv_text(x + 8, 6, &FONT_B, ui.msg[1], C_HI);
+    } else {
+        int x = cv_text(6, 6, &FONT_B, EN_STYLE_SHORT[proj.par[P_STYLE] % EN_NSTYLES], C_HI);
+        const char *ti = song_title();
+        int maxw = 160 - x, i;
+        for (i = 0; i < 39 && ti[i]; i++) t[i] = ti[i];
+        t[i] = 0;
+        while (i > 0 && text_w(&FONT_S, t) > maxw) { t[--i] = 0; if (i > 2) { t[i - 1] = '.'; } }
+        cv_text(x + 8, 7, &FONT_S, t, C_GRAY);
+        t[0] = 0;
+        t_int(t, proj.par[P_TEMPO]);
+        cv_text(236 - text_w(&FONT_XS, t), 3, &FONT_XS, t, C_GRAY);
+        x = 236 - text_w(&FONT_XS, "BPM");
+        cv_text(x, 14, &FONT_XS, "BPM", C_DIM);
+        /* Zustand: Play-Dreieck / Pause, REC, BANN */
+        int sx = 192;
+        if (en_st.stopping) cv_text(sx - 6, 9, &FONT_XS, "END", (plat_ms() / 250u & 1u) ? C_WHITE : C_GRAY);
+        else if (en_st.playing) { int k; for (k = 0; k < 7; k++) cv_rect(sx + k, 9 + k / 2, 1, 10 - (k / 2) * 2, C_HI); }
+        else { cv_rect(sx, 9, 3, 10, C_GRAY); cv_rect(sx + 5, 9, 3, 10, C_GRAY); }
+        if (en_st.rec || en_st.rec_armed) {
+            int k, r = en_st.rec ? 5 : 3;
+            for (k = -r; k <= r; k++) cv_rect(sx - 14 - (int)fm_sqrtf((float)(r * r - k * k)) + 5, 14 + k, 2 * (int)fm_sqrtf((float)(r * r - k * k)) + 1, 1, RGB(232, 60, 50));
+        }
+        if (en_st.bann) cv_text(sx - 46, 9, &FONT_XS, "LOOP", C_WHITE);
+    }
+    cv_rect(0, 27, 240, 1, C_LINE);
+    cv_blit(0, 0);
+}
+
+static void draw_knobs(void)
+{
+    int i;
+    uint32_t now = plat_ms();
+    cv_begin(240, 68, C_BLACK);
+    cv_rect(0, 0, 240, 1, C_LINE);
+    for (i = 0; i < 4; i++) {
+        int p = PAGE_PAR[ui.view][i], x = i * 60, lo, hi, v;
+        char t[16];
+        if (p == UP_NONE) continue;
+        int lit = now - ui.knob_t[i] < 1200u;
+        const char *nm = par_name(p);
+        cv_text(x + (60 - text_w(&FONT_XS, nm)) / 2, 8, &FONT_XS, nm, lit ? C_WHITE : C_GRAY);
+        v = par_get(p);
+        par_text(p, v, t);
+        const felucca_font_t *f = text_w(&FONT_B, t) > 58 ? &FONT_XS : &FONT_B;
+        cv_text(x + (60 - text_w(f, t)) / 2, 26, f, t, lit ? C_WHITE : C_HI);
+        par_range(p, &lo, &hi);
+        int w = hi > lo ? (v - lo) * 48 / (hi - lo) : 0;
+        cv_rect(x + 6, 50, 48, 3, C_LINE);
+        cv_rect(x + 6, 50, w, 3, lit ? C_WHITE : C_AMB);
+        if (i < 3) cv_rect(x + 59, 8, 1, 50, C_LINE);
+    }
+    cv_blit(0, 172);
+}
+
+static void text_wrap(int x, int y, int w, const char *s, uint16_t c)
+{
+    char line[64];
+    int n = 0, last_sp = -1, row = 0;
+    const char *p = s;
+    while (*p && row < 3) {
+        line[n] = *p; line[n + 1] = 0;
+        if (*p == ' ') last_sp = n;
+        if (text_w(&FONT_XS, line) > w && last_sp > 0) {
+            line[last_sp] = 0;
+            cv_text(x, y + row * 14, &FONT_XS, line, c);
+            row++;
+            p -= (n - last_sp) - 1;
+            n = 0; last_sp = -1;
+            continue;
+        }
+        n++; p++;
+        if (n >= 62) break;
+    }
+    if (n && row < 3) { line[n] = 0; cv_text(x, y + row * 14, &FONT_XS, line, c); }
+}
+
+static const char *const NOTE_NAME[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+static int ui_root(void) { return (proj.par[P_ROOT] + en_st.key_off) % 12; }   /* die Tonart, die gerade klingt (die Reise kann sie verschieben) */
+static const char *chord_name(int rel, char *b)
+{
+    int pc = (rel + ui_root()) % 12;
+    b[0] = 0;
+    t_cat(b, (const char *[]){"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}[pc]);
+    {
+        int q = en_chord_quality(rel);
+        t_cat(b, q == 3 ? "5" : q == 2 ? "dim" : q == 0 ? "m" : "");
+    }
+    return b;
+}
+
+/* der Song: Logo, Teile, Akkorde */
+static void draw_song(void)
+{
+    int i, x;
+    char t[16];
+    if (logo_seed != en_st.seed) logo_make(song_title(), en_st.seed);
+    cv_begin(240, 96, C_BLACK);
+    logo_draw(0, RGB(232, 236, 242));
+    if (proj.par[P_SCALE] == SC_CUSTOM) {                   /* Custom: die Töne der Skala unter dem Logo */
+        uint16_t m = en_scale_mask(SC_CUSTOM);
+        char k[48];
+        int pc;
+        k[0] = 0;
+        for (pc = 0; pc < 12; pc++) if (m >> pc & 1u) { if (k[0]) t_cat(k, " "); t_cat(k, NOTE_NAME[(ui_root() + pc) % 12]); }
+        cv_rect(0, 84, 240, 12, C_BLACK);
+        cv_text((240 - text_w(&FONT_XS, k)) / 2, 84, &FONT_XS, k, C_HI);
+    }
+    cv_blit(0, 28);
+    cv_begin(240, 48, C_BLACK);
+    /* Teile: Kästchen, so breit wie lang */
+    int tot = 0;
+    for (i = 0; i < en_st.nparts; i++) tot += en_st.part_bars[i];
+    if (tot <= 0) tot = 1;
+    x = 4;
+    for (i = 0; i < en_st.nparts; i++) {
+        int w = (int)en_st.part_bars[i] * 232 / tot;
+        int cur = i == en_st.part_i, nxt = en_st.part_next != 0xFF && en_st.part_type[i] == en_st.part_next;
+        cv_rect(x, 2, w - 2, 16, cur ? C_HI : nxt ? C_AMB : C_LINE);
+        const char *s = EN_PART_SHORT[en_st.part_type[i] % PT_N];
+        if (text_w(&FONT_XS, s) < w - 3) cv_text(x + (w - 2 - text_w(&FONT_XS, s)) / 2, 3, &FONT_XS, s, cur ? C_BLACK : C_GRAY);
+        if (cur) {
+            float prog = ((float)en_st.bar_in_part + en_st.beat_frac) / (float)(en_st.part_bars[i] ? en_st.part_bars[i] : 1);
+            if (prog > 1.0f) prog = 1.0f;
+            cv_rect(x, 19, (int)((float)(w - 2) * prog), 2, C_WHITE);
+        }
+        x += w;
+    }
+    /* Feel und Akkorde */
+    cv_text(4, 26, &FONT_B, EN_FEEL_NAME[en_st.feel % FE_N], en_st.feel == FE_BLAST ? C_WHITE : C_HI);
+    int right = 236;
+    {                                                  /* Tonart und Skala (des Stils), rechts */
+        char k[24];
+        k[0] = 0;
+        t_cat(k, NOTE_NAME[ui_root() % 12]);
+        t_cat(k, " ");
+        t_cat(k, EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES]);
+        right = 236 - text_w(&FONT_XS, k);
+        cv_text(right, 31, &FONT_XS, k, C_GRAY);
+    }
+    {   /* die Akkorde zwischen Feel und Skala: passen sie nicht, kleiner und enger */
+        char n[4], cn[4][12];
+        int nc = en_st.chord_n < 4 ? en_st.chord_n : 4, w = 0, gap = 6;
+        const felucca_font_t *f = &FONT_S;
+        n[0] = 0;
+        if (proj.par[P_PROG] > 0) t_int(n, proj.par[P_PROG]);   /* eine feste Folge: ihre Nummer davor (Auto: nichts) */
+        for (i = 0; i < nc; i++) chord_name(en_st.chord_root[i], cn[i]);
+        for (i = 0; i < nc; i++) w += text_w(f, cn[i]) + gap;
+        if (n[0]) w += text_w(&FONT_XS, n) + 5;
+        if (78 + w > right - 4) { f = &FONT_XS; gap = 4; w = 0; for (i = 0; i < nc; i++) w += text_w(f, cn[i]) + gap; if (n[0]) w += text_w(&FONT_XS, n) + 4; }
+        x = 78;
+        if (78 + w > right - 4) x = right - 4 - w;            /* (noch zu breit: nach links, ins Feel hinein ist frei genug) */
+        if (n[0]) x = cv_text(x, 31, &FONT_XS, n, C_GRAY) + (f == &FONT_S ? 5 : 4);
+        for (i = 0; i < nc; i++)
+            x = cv_text(x, f == &FONT_S ? 27 : 30, f, cn[i], i == en_st.chord_i ? C_WHITE : C_DIM) + gap;
+    }
+    cv_blit(0, 124);
+}
+
+static void draw_album(void)
+{
+    int i;
+    char t[40];
+    cv_begin(240, 96, C_BLACK);
+    cv_text(6, 2, &FONT_B, "ALBUM", C_HI);
+    t[0] = 0; t_cat(t, "Song "); { char n[8]; t_int(n, (int)en_st.song_no); t_cat(t, n); }
+    cv_text(234 - text_w(&FONT_XS, t), 5, &FONT_XS, t, C_GRAY);
+    for (i = 0; i < NFAV; i++) {
+        int x = 4 + (i / 4) * 118, y = 24 + (i % 4) * 18, k;
+        fav_t *f = &riffs_store.fav[i];
+        char n[4]; t_int(n, i + 1);
+        int sel = i == ui.fav_slot;
+        cv_rect(x, y, 114, 16, sel ? C_LINE : C_BLACK);
+        cv_text(x + 3, y + 1, &FONT_XS, n, sel ? C_WHITE : C_GRAY);
+        if (f->used) {
+            en_title(f->seed, f->style, t, 28);
+            for (k = 0; t[k]; k++) ;
+            while (k > 0 && text_w(&FONT_XS, t) > 98) { t[--k] = 0; if (k > 1) t[k - 1] = '.'; }
+            cv_text(x + 14, y + 1, &FONT_XS, t, sel ? C_WHITE : C_HI);
+        } else cv_text(x + 14, y + 1, &FONT_XS, "empty", C_DIM);
+    }
+    cv_blit(0, 28);
+    cv_begin(240, 48, C_BLACK);
+    {
+        fav_t *f = &riffs_store.fav[ui.fav_slot];
+        cv_text(6, 2, &FONT_XS, "Now:", C_GRAY);
+        cv_text(46, 2, &FONT_XS, song_title(), C_WHITE);
+        cv_text(6, 18, &FONT_XS, "SAVE: store song here", C_GRAY);
+        cv_text(6, 32, &FONT_XS, f->used ? "EDIT: load this song" : "EDIT: (slot empty)", f->used ? C_GRAY : C_DIM);
+    }
+    cv_blit(0, 124);
+}
+
+static void draw_page(void)
+{
+    int p0 = PAGE_PAR[ui.view][0], i;
+    char t[32];
+    cv_begin(240, 96, C_BLACK);
+    cv_text(6, 2, &FONT_B, PAGE_NAME[ui.view], C_HI);
+    switch (ui.view) {
+    case V_DRUM: case V_DRUM2: {
+        uint16_t k, s, c;
+        static const char *const RN[3] = {"Cymbals", "Snare", "Kick"};
+        int bl = en_st.blen >= 12 && en_st.blen <= 16 ? en_st.blen : 16;
+        en_drum_rows(en_st.feel, en_st.meter, &k, &s, &c);
+        int cur = (int)(en_st.beat_frac * (float)bl);
+        if (cur >= bl) cur = bl - 1;
+        for (i = 0; i < 3; i++) {
+            uint16_t row = i == 0 ? c : i == 1 ? s : k;
+            int st;
+            cv_text(6, 28 + i * 20, &FONT_XS, RN[i], C_GRAY);
+            for (st = 0; st < bl; st++) {
+                int x = 52 + st * 11, on = row >> st & 1u;
+                cv_rect(x, 30 + i * 20, 9, 12, on ? (st == cur ? C_WHITE : C_HI) : (st == cur ? C_DIM : C_LINE));
+            }
+        }
+        {
+            static const char *const MN[4] = {"4/4", "3/4", "6/8", "7/8"};
+            cv_text(160, 4, &FONT_XS, EN_FEEL_NAME[en_st.feel % FE_N], C_WHITE);
+            cv_text(214, 4, &FONT_XS, MN[en_st.meter & 3], C_GRAY);
+        }
+        break;
+    }
+    case V_TONE: {                                     /* die Töne der Skala ab dem Grundton, darunter die Akkorde des Riffs */
+        uint16_t m = en_scale_mask(proj.par[P_SCALE]);
+        int pc, k, n = en_st.chord_n < 4 ? en_st.chord_n : 4, x;
+        for (pc = 0; pc < 12; pc++) {
+            int on = m >> pc & 1u, xx = 6 + pc * 19;
+            const char *nn = NOTE_NAME[(ui_root() + pc) % 12];
+            cv_rect(xx, 28, 17, 22, pc == 0 ? C_HI : on ? C_LINE : C_BLACK);
+            cv_text(xx + (17 - text_w(&FONT_XS, nn)) / 2, 31, &FONT_XS, nn, pc == 0 ? C_BLACK : on ? C_WHITE : C_DIM);
+        }
+        x = 6;
+        for (k = 0; k < n; k++) {
+            chord_name(en_st.chord_root[k], t);
+            x = cv_text(x, 58, &FONT_S, t, k == en_st.chord_i ? C_WHITE : C_DIM) + 10;
+        }
+        cv_text(6, 82, &FONT_XS, proj.par[P_MINOR] ? "Force minor: every chord minor" : "Chords from the scale", C_GRAY);
+        break;
+    }
+    case V_GTR: case V_GTR2: case V_PLAY: {
+        int k, n = en_st.chord_n < 4 ? en_st.chord_n : 4, bw = 56;
+        int x0 = (240 - n * bw) / 2;
+        for (k = 0; k < n; k++) {                      /* die Akkordfolge des Riffs, der jetzige hell */
+            chord_name(en_st.chord_root[k], t);
+            cv_rect(x0 + k * bw + 2, 30, bw - 4, 46, k == en_st.chord_i ? C_LINE : C_BLACK);
+            cv_text(x0 + k * bw + (bw - text_w(&FONT_M, t)) / 2, 41, &FONT_M, t, k == en_st.chord_i ? C_WHITE : C_DIM);
+        }
+        cv_text(6, 80, &FONT_XS, EN_FEEL_NAME[en_st.feel % FE_N], C_GRAY);
+        if (ui.view == V_PLAY && proj.par[P_KEYS] == KEYS_ARR) {   /* die weißen Tasten und ihre Teile */
+            static const char *const WN[10] = {"F", "G", "A", "B", "C", "D", "E", "F", "G", "A"};
+            int a;
+            cv_rect(0, 22, 240, 74, C_BLACK);
+            for (a = 0; a < 10; a++) {
+                int xx = 6 + (a / 5) * 118, yy = 24 + (a % 5) * 14;
+                int nxt = a < 7 && en_st.part_next == a;
+                cv_text(xx, yy, &FONT_XS, WN[a], C_WHITE);
+                cv_text(xx + 14, yy, &FONT_XS, ARR_NAME[a], nxt ? C_WHITE : C_HI);
+            }
+        }
+        if (ui.view == V_PLAY && proj.par[P_KEYS] == KEYS_SCALE) {   /* die 12 Töne ab dem Grundton, an oder aus */
+            uint16_t m = en_scale_mask(proj.par[P_SCALE]);
+            int pc;
+            cv_rect(0, 22, 240, 74, C_BLACK);
+            for (pc = 0; pc < 12; pc++) {
+                int on = m >> pc & 1u, xx = 6 + (pc % 6) * 38, yy = 24 + (pc / 6) * 30;
+                const char *nn = NOTE_NAME[(ui_root() + pc) % 12];
+                const char *st = pc == 0 ? "ROOT" : on ? "ON" : "OFF";
+                cv_rect(xx, yy, 34, 27, pc == 0 ? C_HI : on ? C_LINE : C_BLACK);
+                cv_rect(xx, yy + 26, 34, 1, C_LINE);
+                cv_text(xx + (34 - text_w(&FONT_S, nn)) / 2, yy + 1, &FONT_S, nn, pc == 0 ? C_BLACK : on ? C_WHITE : C_DIM);
+                cv_text(xx + (34 - text_w(&FONT_T, st)) / 2, yy + 17, &FONT_T, st, pc == 0 ? C_BLACK : on ? C_HI : C_DIM);
+            }
+            cv_text(6, 85, &FONT_XS, EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES], C_GRAY);
+        }
+        if (ui.view == V_PLAY) {
+            const char *m = proj.par[P_KEYS] == KEYS_ARR ? "ARRANGER" : proj.par[P_KEYS] == KEYS_SCALE ? "KEYS: SCALE" :
+                            en_st.keys_own ? "KEYS PLAYING" : "GENERATOR PLAYING";
+            cv_text(234 - text_w(&FONT_XS, m), 5, &FONT_XS, m, en_st.keys_own ? C_WHITE : C_GRAY);
+        }
+        break;
+    }
+    case V_REC: {
+        for (i = 0; i < EN_NOWN; i++) {
+            int x = 6 + (i % 4) * 58, y = 28 + (i / 4) * 32;
+            int full = en_own[i].bars != 0;
+            cv_rect(x, y, 54, 28, full ? C_LINE : C_BLACK);
+            cv_rect(x, y, 54, 1, C_LINE); cv_rect(x, y + 27, 54, 1, C_LINE);
+            t[0] = 0; t_cat(t, "Riff "); { char n[4]; t_int(n, i + 1); t_cat(t, n); }
+            cv_text(x + 4, y + 2, &FONT_XS, t, full ? C_HI : C_DIM);
+            if (full) {                                /* die Melodie als Punkte */
+                int s;
+                for (s = 0; s < 64; s += 2) { int v = en_own[i].n[s][2] >= 0 ? en_own[i].n[s][2] : en_own[i].n[s][0]; if (v >= 0) cv_pset(x + 4 + s * 46 / 64, y + 26 - (v % 24) / 2, C_WHITE); }
+            }
+        }
+        const char *m = en_st.rec ? "RECORDING" : en_st.rec_armed ? "WAITING FOR THE ONE" : "REC: RECORD";
+        cv_text(234 - text_w(&FONT_XS, m), 5, &FONT_XS, m, en_st.rec || en_st.rec_armed ? RGB(240, 90, 80) : C_GRAY);
+        break;
+    }
+    case V_BASS: {                                     /* die Hüllkurve des Basses */
+        int x, dec = proj.par[P_BDEC], bite = proj.par[P_BENV];
+        float k = 1.0f;
+        for (x = 0; x < 200; x++) {
+            float tms = (float)x * 2.0f;
+            k = fm_exp2f(-tms / (float)dec * 1.442695f);
+            int h = (int)(k * 50.0f), fh = (int)(fm_exp2f(-tms / 35.0f * 1.442695f) * (float)bite * 0.5f);
+            cv_rect(20 + x, 82 - h, 1, h, C_LINE);
+            if (fh > 0) cv_pset(20 + x, 82 - fh, C_HI);
+        }
+        cv_text(20, 84, &FONT_XS, "0", C_DIM);
+        cv_text(200, 84, &FONT_XS, "400 ms", C_DIM);
+        break;
+    }
+    case V_ROOM: case V_SETUP: case V_SETUP2: case V_ALBUM: default: {
+        int k;
+        if (ui.view == V_SETUP || ui.view == V_SETUP2) {   /* die Rechenlast: jetzt, Spitze seit dem Start, Aussetzer */
+            char c[48], n[12];
+            c[0] = 0; t_cat(c, "CPU "); t_int(n, (int)ui.cpu_now); t_cat(c, n); t_cat(c, "% MAX ");
+            t_int(n, (int)ui.cpu_peak); t_cat(c, n); t_cat(c, "% DROPOUTS "); t_int(n, (int)plat_xruns()); t_cat(c, n);
+            cv_text(234 - text_w(&FONT_XS, c), 5, &FONT_XS, c, ui.cpu_peak > 90 || plat_xruns() ? RGB(240, 90, 80) : C_GRAY);
+        }
+        for (k = 0; k < 4; k++) {
+            int p = PAGE_PAR[ui.view][k], lo, hi, v;
+            if (p == UP_NONE) continue;
+            par_range(p, &lo, &hi);
+            v = par_get(p);
+            cv_text(6, 28 + k * 16, &FONT_XS, par_name(p), C_GRAY);
+            if (hi - lo <= 12) {                       /* eine Auswahl: der Wert als Text */
+                par_text(p, v, t);
+                cv_text(90, 28 + k * 16, &FONT_XS, t, C_HI);
+            } else {
+                cv_rect(90, 33 + k * 16, 140, 4, C_LINE);
+                cv_rect(90, 33 + k * 16, hi > lo ? (v - lo) * 140 / (hi - lo) : 0, 4, C_HI);
+            }
+        }
+        break;
+    }
+    }
+    cv_blit(0, 28);
+    cv_begin(240, 48, C_BLACK);
+    int hp = ui.knob_hi_par != UP_NONE ? ui.knob_hi_par : p0;
+    text_wrap(6, 4, 228, help_of(hp), C_GRAY);
+    cv_blit(0, 124);
+}
+
+static void draw_fx(void)
+{
+    int i;
+    cv_begin(240, 96, C_BLACK);
+    cv_text(6, 2, &FONT_B, "EFFECTS", C_HI);
+    cv_text(234 - text_w(&FONT_XS, "tap = on/off"), 5, &FONT_XS, "tap = on/off", C_GRAY);
+    for (i = 0; i < EN_NFX && i < 18; i++) {
+        int x = 4 + (i % 6) * 39, y = 24 + (i / 6) * 24;
+        int on = en_st.fx_on >> i & 1u, lat = (ui.fx_latched >> i & 1u) && on;
+        cv_rect(x, y, 37, 21, on ? C_HI : C_LINE);
+        cv_text(x + (37 - text_w(&FONT_XS, EN_FX_SHORT[i])) / 2, y + 4, &FONT_XS, EN_FX_SHORT[i], on ? C_BLACK : C_GRAY);
+        if (lat) cv_rect(x + 2, y + 17, 33, 2, C_WHITE);
+    }
+    cv_blit(0, 28);
+    cv_begin(240, 48, C_BLACK);
+    for (i = 18; i < EN_NFX; i++) {
+        int j = i - 18, x = 4 + (j % 9) * 26, y = 0;
+        int on = en_st.fx_on >> i & 1u, lat = (ui.fx_latched >> i & 1u) && on;
+        cv_rect(x, y, 24, 20, on ? C_HI : C_LINE);
+        cv_text(x + (24 - text_w(&FONT_T, EN_FX_SHORT[i])) / 2, y + 4, &FONT_T, EN_FX_SHORT[i], on ? C_BLACK : C_GRAY);
+        if (lat) cv_rect(x + 2, y + 17, 20, 2, C_WHITE);
+    }
+    /* der zuletzt berührte Effekt mit vollem Namen */
+    {
+        int last = -1;
+        for (i = 0; i < EN_NFX; i++) if (en_st.fx_on >> i & 1u) last = i;
+        cv_text(6, 26, &FONT_S, last >= 0 ? EN_FX_NAME[last] : "Key = effect (F3 .. F5)", last >= 0 ? C_WHITE : C_DIM);
+    }
+    cv_blit(0, 124);
+}
+
+static void draw_guide(void)
+{
+    static const char *const G[][2] = {
+        {"PLAY", "plays / rests"}, {"REC", "record a riff"}, {"EDIT", "tap: loop, hold: song"},
+        {"SAVE", "save, hold: reset style"}, {"HOME", "Song, Album, Mood"}, {"FX", "Effects (hold + key)"},
+        {"PRESETS", "Style"}, {"ALGORITHM", "Progression (Auto, 1..)"}, {"SELECT", "Page (HOME + : tempo)"},
+        {"OCT -/+", "Octave of keys and lead"}, {"ENV ARP LFO", "Guitars, Perform, Bass/Key"}, {"SEQ SEL GLO", "Drums, Room, Setup"},
+        {"Hold page", "reset this page only"}};
+    int i;
+    cv_begin(240, 96, C_BLACK);
+    for (i = 0; i < 7; i++) { cv_text(6, 2 + i * 13, &FONT_XS, G[i][0], C_HI); cv_text(70, 2 + i * 13, &FONT_XS, G[i][1], C_GRAY); }
+    cv_blit(0, 28);
+    cv_begin(240, 58, C_BLACK);
+    for (i = 7; i < 13; i++) { cv_text(6, (i - 7) * 9 - 2, &FONT_T, G[i][0], C_HI); cv_text(80, (i - 7) * 9 - 2, &FONT_T, G[i][1], C_GRAY); }
+    cv_blit(0, 124);
+    cv_begin(240, 58, C_BLACK);                          /* (die Anleitung hat keine Regler: der Rest bleibt leer) */
+    cv_blit(0, 182);
+}
+
+static void draw(void)
+{
+    if (ui.view == V_PIC) { pic_draw(); return; }
+    draw_header();
+    if (ui.view == V_SONG) draw_song();
+    else if (ui.view == V_ALBUM) draw_album();
+    else if (ui.view == V_FX) draw_fx();
+    else if (ui.view == V_GUIDE) draw_guide();
+    else draw_page();
+    if (ui.view != V_GUIDE) draw_knobs();
+}
+
+/* ================================================================== Eingabe */
+static void view_set(int v)
+{
+    if (v != V_PIC && v != V_FX && v != V_GUIDE) ui.last_main = v;
+    if (ui.view == V_PIC && v != V_PIC) lcd_fill(0, 0, 240, 240, C_BLACK);
+    if (v == V_PIC && ui.view != V_PIC) { ui.face_t = 0; ui.face_next = 0; ui.pic_from = ui.view; }
+    ui.view = v;
+    ui.knob_hi_par = UP_NONE;
+    ui.redraw = 1;
+}
+static int is_fx_mode(void) { return ui.view == V_FX || (ui.view == V_PIC && ui.pic_from == V_FX) || (ui.btn >> B_FX & 1u); }
+
+/* Arrangeur: weiße Tasten = Songteile, dann Weiter, Bann, neuer Song */
+static int arr_action(int k)
+{
+    static const int8_t W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
+    int i;
+    for (i = 0; i < 10; i++) if (W[i] == k) return i;
+    return -1;
+}
+
+/* eine Seitentaste gehalten: die Werte ihrer Seiten zurück auf das Rezept des Stils (SAVE macht es dauerhaft) */
+static void page_reset(int b)
+{
+    static const struct { int8_t btn, v1, v2; const char *name; } PG[] = {
+        {B_ENV, V_GTR, V_GTR2, "GUITARS"}, {B_ARP, V_PLAY, V_REC, "PERFORM"}, {B_LFO, V_BASS, V_TONE, "BASS + KEY"},
+        {B_SEQ, V_DRUM, V_DRUM2, "DRUMS"}, {B_SEL, V_ROOM, V_ROOM, "ROOM"}};
+    int16_t r[P_NPARAMS];
+    char t[28];
+    int i, k;
+    for (i = 0; i < (int)(sizeof PG / sizeof PG[0]); i++) {
+        if (PG[i].btn != b) continue;
+        en_style_recipe(proj.par[P_STYLE] % EN_NSTYLES, r);
+        for (k = 0; k < 4; k++) {
+            int p1 = PAGE_PAR[PG[i].v1][k], p2 = PAGE_PAR[PG[i].v2][k];
+            if (p1 >= 0) par_set(p1, r[p1]);
+            if (p2 >= 0) par_set(p2, r[p2]);
+        }
+        if (ui.page_from == PG[i].v1 || ui.page_from == PG[i].v2) view_set(ui.page_from);   /* halten blättert nicht */
+        t[0] = 0; t_cat(t, PG[i].name);
+        ui_say(t, "RESET");                         /* (SAVE leuchtet: speichern zum Behalten) */
+        ui.dirty = 1;
+        return;
+    }
+}
+static void new_song(void)                   /* EDIT gehalten, Arrangeur: sofort (ein vorgemerkter Wechsel verfällt) */
+{
+    pend_cancel();
+    en_new_song(0);
+    ui_say("NEW SONG", "");
+}
+
+/* einen Ton der Skala schalten: aus einer festen Skala wird zuerst Custom (mit ihrer Maske) */
+static void scale_key(int pc)
+{
+    uint16_t m = en_scale_mask(proj.par[P_SCALE]), out;
+    int rc;
+    char a[24];
+    pc = (pc % 12 + 12) % 12;
+    rc = en_scale_toggle(m, pc, &out);
+    a[0] = 0; t_cat(a, NOTE_NAME[(ui_root() + pc) % 12]);
+    if (rc == 1) { ui_say(a, "ROOT STAYS"); return; }
+    if (rc == 2) { ui_say("AT LEAST", "3 NOTES"); return; }
+    if (proj.par[P_SCALE] != SC_CUSTOM) par_set(P_SCALE, SC_CUSTOM);
+    par_set(P_CMASK, out);
+    ui_say(a, out >> pc & 1u ? (en_st.playing ? "ON, FROM NEXT PART" : "ON") : (en_st.playing ? "OFF, FROM NEXT PART" : "OFF"));
+}
+
+static void keys_input(uint32_t keys)
+{
+    uint32_t k, now = plat_ms();
+    for (k = 0; k < NKEYS; k++) {
+        uint32_t bit = 1u << k;
+        int down = (keys & bit) && !(ui.keys & bit), up = !(keys & bit) && (ui.keys & bit);
+        if (!down && !up) continue;
+        ui.touch_t = now;
+        if (is_fx_mode() || ui.key_fx[k]) {
+            int i = (int)k;
+            if (i >= EN_NFX) continue;                       /* (die obersten Tasten: kein Effekt) */
+            if (down) {
+                if (ui.btn >> B_FX & 1u) ui.fx_used = 1;
+                ui.key_t[k] = now;
+                if ((ui.fx_latched >> i & 1u) && (en_st.fx_on >> i & 1u)) { ui.fx_latched &= ~(1u << i); en_fx(i, 0); ui.key_unlatch[k] = 1; }
+                else { ui.fx_latched &= ~(1u << i); en_fx(i, 1); ui.key_fx[k] = (uint8_t)(i + 1); ui_say(EN_FX_NAME[i], ""); }
+            } else {
+                if (ui.key_unlatch[k]) ui.key_unlatch[k] = 0;
+                else if (ui.key_fx[k]) {
+                    int j = ui.key_fx[k] - 1;
+                    if (now - ui.key_t[k] < 300u) ui.fx_latched |= 1u << j;     /* getippt: rastet ein */
+                    else en_fx(j, 0);                                         /* gehalten: nur so lange */
+                }
+                ui.key_fx[k] = 0;
+            }
+            ui.redraw = 1;
+            continue;
+        }
+        if (proj.par[P_KEYS] == KEYS_SCALE) {               /* Skala: die Taste schaltet ihren Ton (Custom), spielt nichts */
+            if (down) scale_key((53 + (int)k - ui_root()) % 12);
+            continue;
+        }
+        if (proj.par[P_KEYS] == KEYS_ARR) {
+            int a = arr_action((int)k);
+            if (!down || a < 0) continue;
+            if (a < 7) { en_part_req(a); ui_say("UP NEXT", ARR_NAME[a]); }
+            else if (a == 7) { en_next_part(); ui_say("NEXT", ""); }
+            else if (a == 8) { en_bann(!en_st.bann); ui_say("LOOP", en_st.bann ? "OFF" : "ON"); }
+            else new_song();
+            continue;
+        }
+        en_key(53 + (int)k, down);
+    }
+}
+
+static void knob_turn(int i, int e)
+{
+    int p = PAGE_PAR[ui.view][i], lo, hi, step = 1;
+    uint32_t now = plat_ms();
+    if (p == UP_NONE) return;
+    par_range(p, &lo, &hi);
+    if (hi - lo > 40 && now - ui.enc_t[i] < 60u) step = (hi - lo) / 25;
+    if (step < 1) step = 1;
+    ui.enc_t[i] = now;
+    par_set(p, par_get(p) + e * step);
+    ui.knob_t[i] = now;
+    ui.knob_hi = i;
+    ui.knob_hi_par = p;
+    ui.redraw = 1;
+}
+
+static void input(void)
+{
+    uint32_t btn = plat_buttons(), keys = plat_keys(), now = plat_ms(), k;
+    int32_t e;
+    if (btn != ui.btn || keys != ui.keys) ui.touch_t = now;
+    keys_input(keys);
+    for (k = 0; k < NB; k++) {
+        uint32_t bit = 1u << k;
+        int down = (btn & bit) && !(ui.btn & bit), up = !(btn & bit) && (ui.btn & bit);
+        if (ui.view == V_PIC && down && k != B_PLAY && k != B_REC) {           /* Mood-Screen: eine Taste holt die Seite (HOME: Song) */
+            view_set(k == B_HOME ? V_SONG : ui.pic_from == V_FX ? V_FX : ui.last_main); ui.btn = btn; return;
+        }
+        if (ui.view == V_PIC && down) view_set(ui.pic_from == V_FX ? V_FX : ui.last_main);   /* PLAY, REC: wirken gleich */
+        if (down) {
+            ui.page_from = ui.view;
+            switch (k) {
+            case B_PLAY:
+                if (!en_st.playing && ui.stop_t && now - ui.stop_t < 1500u) { ui_say("OFF", ""); }   /* zweiter STOP nach dem Schluss: bleibt aus */
+                else if (!en_st.playing) { en_play(1); ui_say("PLAYING", ""); }
+                else if (!en_st.stopping) { en_play(0); ui.stop_t = now; ui_say("END", "AT BAR END"); }
+                else { en_play(0); ui.stop_t = now; ui_say("OFF", "NOW"); }
+                break;
+            case B_REC:
+                if (en_st.rec || en_st.rec_armed) { en_rec(0); ui_say("RECORDER", "OFF"); }
+                else { en_rec(1); ui_say("REC", proj.par[P_RECLEN] ? "4 BARS FROM THE ONE" : "2 BARS FROM THE ONE"); }
+                break;
+            case B_EDIT: ui.edit_t = now; break;
+            case B_SAVE: ui.save_t = now; break;
+            case B_FX: ui.fx_t = now; ui.fx_used = 0; break;
+            case B_HOME: view_set(ui.view == V_SONG ? V_ALBUM : ui.view == V_ALBUM ? V_PIC : V_SONG); break;
+            case B_ENV: view_set(ui.view == V_GTR ? V_GTR2 : V_GTR); ui.page_t = now; ui.page_btn = B_ENV; break;
+            case B_ARP: view_set(ui.view == V_PLAY ? V_REC : V_PLAY); ui.page_t = now; ui.page_btn = B_ARP; break;
+            case B_LFO: view_set(ui.view == V_BASS ? V_TONE : V_BASS); ui.page_t = now; ui.page_btn = B_LFO; break;
+            case B_SEQ: view_set(ui.view == V_DRUM ? V_DRUM2 : V_DRUM); ui.page_t = now; ui.page_btn = B_SEQ; break;
+            case B_SEL: view_set(V_ROOM); ui.page_t = now; ui.page_btn = B_SEL; break;
+            case B_GLO: view_set(ui.view == V_SETUP ? V_SETUP2 : ui.view == V_SETUP2 ? V_GUIDE : V_SETUP); break;
+            case B_OCTDN: case B_OCTUP: {
+                char t[8];
+                par_set(P_LOCT, proj.par[P_LOCT] + (k == B_OCTUP ? 1 : -1));
+                par_text(P_LOCT, proj.par[P_LOCT], t);
+                ui_say("OCTAVE", t);
+                break;
+            }
+            default: break;
+            }
+        }
+        if (up) {
+            if (k == B_EDIT && ui.edit_t) {
+                if (ui.view == V_ALBUM) {                     /* Album: den gemerkten Song laden */
+                    fav_t *f = &riffs_store.fav[ui.fav_slot];
+                    if (f->used) { pend_cancel(); project_style(f->style); en_new_song(f->seed); ui_say("LOADED", ""); }
+                    else ui_say("SLOT EMPTY", "");
+                } else { en_bann(!en_st.bann); ui_say("LOOP", en_st.bann ? "OFF" : "ON: THE PART LOOPS"); }
+                ui.edit_t = 0;
+            }
+            if (k == B_SAVE && ui.save_t) {
+                if (ui.view == V_ALBUM) {
+                    fav_t *f = &riffs_store.fav[ui.fav_slot];
+                    f->seed = en_st.seed; f->style = (uint8_t)proj.par[P_STYLE]; f->used = 1;
+                    ui_say("STORED", song_title());
+                    ui.riffs_dirty = 1;
+                }
+                int a = project_save(), b = riffs_save();
+                if (ui.view != V_ALBUM) ui_say(a == 0 && b == 0 ? "SAVED" : "SAVE", a == 0 && b == 0 ? "" : "ERROR");
+                ui.dirty = 0; ui.riffs_dirty = 0;
+                ui.save_t = 0;
+            }
+            if (k == B_FX) {
+                if (!ui.fx_used) view_set(ui.view == V_FX ? ui.last_main : V_FX);
+                ui.fx_t = 0;
+            }
+        }
+    }
+    /* gehaltene Knöpfe */
+    if (ui.edit_t && (btn >> B_EDIT & 1u) && now - ui.edit_t > 1100u) { ui.edit_t = 0; new_song(); }
+    if (ui.page_t && !(btn >> ui.page_btn & 1u)) ui.page_t = 0;
+    if (ui.page_t && now - ui.page_t > 1500u) { ui.page_t = 0; page_reset(ui.page_btn); }
+    if (ui.save_t && (btn >> B_SAVE & 1u) && now - ui.save_t > 1500u) {
+        ui.save_t = 0; project_style_reset(); ui.dirty = 1; ui_say("STYLE RESET", "SAVE TO KEEP");
+    }
+    /* Drehgeber */
+    for (k = 0; k < NE; k++) {
+        if ((e = plat_enc((int)k)) == 0) continue;
+        ui.touch_t = now;
+        if (ui.view == V_PIC) view_set(ui.pic_from == V_FX ? V_FX : ui.last_main);
+        if (k == EN_SELECT) {
+            if (btn >> B_HOME & 1u) {                        /* HOME halten: Tempo */
+                par_set(P_TEMPO, proj.par[P_TEMPO] + e * (now - ui.enc_t[0] < 60u ? 5 : 1));
+                ui.enc_t[0] = now;
+                char t[12]; par_text(P_TEMPO, proj.par[P_TEMPO], t); ui_say("TEMPO", t);
+            } else {
+                int i, n = (int)sizeof PAGE_ORDER, cur = 0;
+                for (i = 0; i < n; i++) if (PAGE_ORDER[i] == ui.view) cur = i;
+                cur = ((cur + (e > 0 ? 1 : -1)) % n + n) % n;
+                view_set(PAGE_ORDER[cur]);
+            }
+        } else if (k == EN_ALGO) {                           /* die Akkordfolge des Stils: Auto, 1..n (rundum) */
+            int st = ui.pend_style >= 0 ? ui.pend_style : proj.par[P_STYLE] % EN_NSTYLES, n = en_prog_count(st) + 1;
+            int base = ui.pend_prog >= 0 ? ui.pend_prog : st != proj.par[P_STYLE] % EN_NSTYLES ? proj.slot[st][P_PROG] : proj.par[P_PROG];
+            int v = ((base + (e > 0 ? 1 : -1)) % n + n) % n;
+            if (en_st.playing) {                             /* vormerken: auf der Eins, derselbe Song */
+                ui.pend_prog = v;
+                pend_touch();
+            } else {
+                par_set(P_PROG, v);
+                prog_say(st, v);
+            }
+        } else if (k == EN_PRESET) {
+            if (en_st.playing) {
+                int base = ui.pend_style >= 0 ? ui.pend_style : proj.par[P_STYLE] % EN_NSTYLES;
+                ui.pend_style = style_step(base, e > 0 ? 1 : -1);
+                pend_touch();
+            } else {
+                project_style(style_step(proj.par[P_STYLE] % EN_NSTYLES, e > 0 ? 1 : -1));
+                ui.dirty = 1;
+                ui_say("STYLE", EN_STYLE_NAME[proj.par[P_STYLE] % EN_NSTYLES]);
+                ui.style_t = now;
+            }
+        } else knob_turn((int)k - EN_K1, e);
+    }
+    if (ui.style_t && now - ui.style_t > 1500u) { ui.style_t = 0; en_new_song(0); }
+    ui.keys = keys;
+    ui.btn = btn;
+}
+
+static void lights(void)
+{
+    uint32_t b = 0, kl = 0, kd = 0, k;
+    static const uint8_t VB[V_N] = {B_HOME, B_HOME, B_HOME, B_ENV, B_ENV, B_ARP, B_ARP, B_LFO, B_LFO, B_SEQ, B_SEQ, B_SEL, B_GLO, B_GLO, B_GLO, B_FX};
+    if (!proj.leds) { plat_lights(0, 0, 0, 0, 0); return; }
+    b |= 1u << VB[ui.view];
+    if (en_st.playing && !(en_st.stopping && (plat_ms() / 250u & 1u))) b |= LED_PLAY_GREEN;   /* blinkt beim Ende */
+    if (en_st.rec || (en_st.rec_armed && (plat_ms() / 250u & 1u))) b |= 1u << B_REC;
+    if (ui.dirty || ui.riffs_dirty) b |= 1u << B_SAVE;
+    if (en_st.bann) b |= 1u << B_EDIT;
+    if (is_fx_mode()) {
+        for (k = 0; k < NKEYS && k < EN_NFX; k++) { if (en_st.fx_on >> k & 1u) kl |= 1u << k; else kd |= 1u << k; }
+    } else if (proj.par[P_KEYS] == KEYS_ARR) {
+        for (k = 0; k < NKEYS; k++) if (arr_action((int)k) >= 0) kd |= 1u << k;
+        if (en_st.part_next != 0xFF) for (k = 0; k < NKEYS; k++) if (arr_action((int)k) == en_st.part_next) kl |= 1u << k;
+    } else {                                                 /* die Skala auf der Tonart */
+        uint16_t m = en_scale_mask(proj.par[P_SCALE]);
+        for (k = 0; k < NKEYS; k++) {                        /* Grundton hell, Skalentöne mittel, die übrigen dunkel */
+            int pc = ((53 + (int)k) - ui_root()) % 12;
+            if (pc < 0) pc += 12;
+            if (pc == 0) kl |= 1u << k; else if (m >> pc & 1u) kd |= 1u << k;
+        }
+        if (proj.par[P_KEYS] != KEYS_SCALE) kl |= ui.keys;   /* gedrückte Tasten hell (im Skala-Modus zeigt das Licht die Skala) */
+        kd &= ~kl;
+    }
+    plat_lights(b, kl, 0, kd, 1);
+}
+
+/* ================================================================== Rahmen */
+void ui_init(void)
+{
+    ui.view = V_SONG; ui.last_main = V_SONG;
+    ui.knob_hi_par = UP_NONE;
+    ui.touch_t = plat_ms();
+    ui.hp = -1;
+    pend_clear();
+    ui.sw_seen = en_st.sw_count;
+    ui.splash = 1;
+    ui.splash_t0 = plat_ms();
+    pic_init();
+    logo_make("FROST", 0x46524F53u);
+    lcd_fill(0, 0, 240, 240, C_BLACK);
+    palette_set(4);                                          /* MONO: Black Metal ist schwarzweiß */
+    ui.redraw = 1;
+}
+
+static void splash_input(void);
+void ui_input_only(void) { if (ui.splash) splash_input(); else input(); }
+
+/* der Splash: jede Taste, jeder Regler blendet ihn schnell aus (und tut sonst nichts) */
+static void splash_input(void)
+{
+    uint32_t btn = plat_buttons(), keys = plat_keys(), now = plat_ms(), k;
+    int any = (btn & ~ui.btn) || (keys & ~ui.keys);
+    for (k = 0; k < NE; k++) if (plat_enc((int)k)) any = 1;
+    if (any && (!ui.splash_fade_t || ui.splash_fade_len > 300u)) {
+        uint32_t f = ui.splash_fade_t ? now - ui.splash_fade_t : 0;
+        if (!ui.splash_fade_t || f < ui.splash_fade_len - 300u) { ui.splash_fade_t = now; ui.splash_fade_len = 300u; }
+    }
+    ui.btn = btn; ui.keys = keys;
+    ui.fx_used = 1;                                          /* (FX loslassen nach dem Splash: keine Seite) */
+}
+
+void ui_frame(void)
+{
+    uint32_t now = plat_ms();
+    static uint32_t last_steps, last_fx, last_part;
+    if (ui.splash) {
+        splash_input();
+        now = plat_ms();
+        if (!ui.splash_fade_t && now - ui.splash_t0 >= SPLASH_MS) { ui.splash_fade_t = now; ui.splash_fade_len = 900u; }
+        if (ui.splash_fade_t && now - ui.splash_fade_t >= ui.splash_fade_len) {
+            ui.splash = 0;
+            logo_seed = 0xFFFFFFFFu;                         /* (das Logo gehört wieder dem Song) */
+            lcd_fill(0, 0, 240, 240, C_BLACK);
+            ui.view = V_SONG; ui.redraw = 1; ui.touch_t = now;
+        } else if (now - ui.last_draw >= 40u) { ui.last_draw = now; splash_draw(); }
+        lights();
+        return;
+    }
+    input();
+    now = plat_ms();                                         /* (nach der Eingabe: touch_t darf nicht in der Zukunft liegen) */
+    if (ann_on()) ann_tick(now);
+    en_cpu((int)plat_cpu_pct());
+    /* Kopfhörer: der Lautsprecher-Modus */
+    {
+        int hp = plat_headphones();
+        if (hp != ui.hp) { ui.hp = hp; en_out(hp); }
+    }
+    /* die Reise wünscht einen neuen Stil */
+    {   /* die Reise hat die Tonart gewechselt (der Stil bleibt) */
+        static int last_off;
+        if (en_st.key_off != last_off) { last_off = en_st.key_off; if (en_st.playing && ui.view != V_PIC) ui_say("NEW KEY", NOTE_NAME[ui_root()]); ui.redraw = 1; }
+    }
+    /* der Rekorder hat ein Riff abgelegt */
+    if (en_own_new) {
+        char t[8];
+        if (en_own_new == 0xFF) { en_own_new = 0; ui_say("NOTHING PLAYED", "HOLD KEYS, THEN REC"); }
+        else {
+            t_int(t, en_own_new);
+            en_own_new = 0;
+            ui.riffs_save_t = now ? now : 1;                 /* in den Flash erst in einer Pause (oder 3 s danach) */
+            ui_say("RIFF SAVED", t);
+        }
+    }
+    if (ui.riffs_save_t && (!en_st.playing || (int32_t)(now - ui.riffs_save_t) >= 3000)) { ui.riffs_save_t = 0; riffs_save(); }
+    /* Rechenlast (für die Messung am Gerät: Setup) */
+    {
+        uint32_t c = plat_cpu_pct();
+        if (c > ui.cpu_peak) ui.cpu_peak = c;
+        if ((int32_t)(now - ui.cpu_t) >= 500) {
+            ui.cpu_t = now; ui.cpu_now = c;
+            if (ui.view == V_SETUP || ui.view == V_SETUP2) ui.redraw = 1;
+        }
+    }
+    /* der vorgemerkte Wechsel: nach 1,5 s Ruhe scharf, nach dem Wechsel die Werte übernehmen */
+    if (pend_any() && !ui.pend_armed && (int32_t)(now - ui.pend_t) >= 1500) pend_arm();
+    if (ui.pend_armed) {
+        if (!ui.sw_total && en_st.sw_left) ui.sw_total = en_st.sw_left;
+        ui.redraw = 1;
+    }
+    if (en_st.sw_count != ui.sw_seen) { ui.sw_seen = en_st.sw_count; if (pend_any()) pend_done(); }
+    if (pend_any() && ui.view == V_PIC) view_set(ui.last_main);
+    /* der Mood-Screen kommt nach einer Weile ohne Berührung (nicht in der Anleitung, nicht bei einer Wahl) */
+    if (proj.pic_after && ui.view != V_PIC && ui.view != V_GUIDE && !pend_any()) {
+        static const uint32_t AFTER[5] = {0, 10000u, 30000u, 60000u, 180000u};
+        if ((int32_t)(now - ui.touch_t) > (int32_t)AFTER[proj.pic_after % 5]) view_set(V_PIC);
+    }
+    if (ui.msg_until && now >= ui.msg_until) { ui.msg_until = 0; ui.redraw = 1; }
+    if (en_st.stopping) ui.redraw = 1;
+    if (en_st.steps != last_steps || en_st.fx_on != last_fx || en_st.part_i != last_part) {
+        last_steps = en_st.steps; last_fx = en_st.fx_on; last_part = en_st.part_i;
+        if (ui.view == V_SONG || ui.view == V_DRUM || ui.view == V_DRUM2 || ui.view == V_FX || ui.view == V_PLAY || ui.view == V_GTR)
+            ui.redraw = 1;
+    }
+    if (ui.view == V_PIC) {
+        if (now - ui.last_draw >= 50u) { ui.last_draw = now; pic_draw(); }
+    } else if (ui.redraw && now - ui.last_draw >= 30u) {
+        ui.redraw = 0;
+        ui.last_draw = now;
+        draw();
+    }
+    lights();
+}

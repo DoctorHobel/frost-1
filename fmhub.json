@@ -1,0 +1,12 @@
+{
+  "what": "Autoplay black metal generator. Riffs, drums, bass and atmosphere play by themselves, song after song, in seven styles from raw to dungeon synth. Steer style, intensity, tempo and lo-fi, hold keys for tremolo riffs, record your own riffs and play 25 performance effects.",
+  "displayname": "FROST-1",
+  "author": "DoctorHobel",
+  "kinds": [
+    "groove"
+  ],
+  "play": "https://doctorhobel.github.io/frost-1/emu/",
+  "image": "docs/img/screen-song.png",
+  "color": "#8FA9C4",
+  "sounds": "none"
+}

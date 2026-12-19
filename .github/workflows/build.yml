@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: MPL-2.0
+# FROST-1 BETA: die Firmware auf GitHub bauen. Aus der Vorlage von fm1-base (template/.github/workflows/release.yml),
+# mit dem gemeinsamen FM-1-Builder (zvenson/fm1-build), der JieLis Toolchain und das AC79-SDK holt und die Pakete
+# signiert.
+#
+#   Testbuild: bei jedem Hochladen auf main und von Hand (Actions -> FROST-1 BETA -> Run workflow).
+#              Ergebnis: FROST-1-BETA.fwsc im Artefakt "packages" des Laufs (keine Veröffentlichung).
+#   Release:   von Hand mit einer Version (Actions -> FROST-1 BETA -> Run workflow -> Version, z. B. 0.1-beta)
+#              oder ein Tag wie v0.1-beta. Ergebnis: eine Vorab-Version (Pre-release) mit FROST-1-0.1-beta.fwsc,
+#              der Tag v0.1-beta und die Installationsseite.
+name: FROST-1 BETA
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+    paths-ignore: ['README.md', 'docs/**']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version für ein Release, z. B. 0.1-beta (leer: nur Testbuild)'
+        required: false
+        default: ''
+
+env:
+  VERSION: ${{ inputs.version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frost-1-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Prepare a draft without replacing a public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: FROST-1
+        run: |
+          set -euo pipefail
+          version=${VERSION#v}
+          if [[ -z "$version" ]]; then exit 0; fi
+          tag="v$version"
+          [[ "$version" =~ ^[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]{1,2})?(-[A-Za-z0-9]+)?$ ]]
+          flags=(--prerelease=false)
+          if [[ "$version" == *-* ]]; then flags=(--prerelease --latest=false); fi
+          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+            [[ "$draft" == true ]] || { echo 'Refusing to rebuild a public release'; exit 1; }
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --draft \
+              --title "$TITLE $version" --generate-notes "${flags[@]}"
+          fi
+
+  firmware:
+    needs: prepare
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      sdk: true
+      tests-block: true
+      build: |
+        set -euo pipefail
+        pkg=frost
+        # fm1-base mit felucca-bsp in der getesteten Version, dazu patches/
+        sh tools/get_base.sh
+        # die OpenType-Funktionen der Schriften (base/tools/gen_font.py): Pillows raqm braucht FriBiDi
+        sudo apt-get install -y -qq libfribidi0
+        python3 -c "from PIL import features; assert features.check('raqm'), 'Pillow without raqm'"
+        mkdir -p build/release-assets
+        version="${{ inputs.version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}"
+        version=${version#v}
+        if [[ -n "$version" ]]; then
+          ./build.sh --release "$version"
+          cp "app/build/$pkg-$version.fwsc" "build/release-assets/FROST-1-$version.fwsc"
+          cp "app/build/$pkg.bin" "build/release-assets/FROST-1-$version-app.bin"
+          cp "app/build/$pkg-$version.fwsc" "app/build/$pkg.fwsc"
+        else
+          ./build.sh
+          cp "app/build/$pkg.fwsc" build/release-assets/FROST-1-BETA.fwsc
+          cp "app/build/$pkg.bin" build/release-assets/FROST-1-BETA-app.bin
+        fi
+        cp app/build/firmware.json build/release-assets/
+      test: |
+        set -euo pipefail
+        [ -f app/build/frost.fwsc ]
+        sh tests/run_tests.sh
+      packages: build/release-assets/*
+
+  verify:
+    needs: firmware
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: build/attested
+      - name: Verify checksums and signed source provenance
+        working-directory: build/attested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          sha256sum --check SHA256SUMS
+          for package in build/release-assets/*.fwsc build/release-assets/*-app.bin build/release-assets/firmware.json; do
+            gh attestation verify "$package" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow zvenson/fm1-build/.github/workflows/build.yml \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          done
+      - name: Publish the verified draft
+        if: env.VERSION != ''
+        working-directory: build/attested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION#v}"
+          # ein Tag-Lauf hat die Dateien schon (der Builder); ein Lauf von Hand lädt sie hier hoch
+          gh release upload "$tag" build/release-assets/* SHA256SUMS --clobber
+          gh release edit "$tag" --draft=false
+
+  # Die Installationsseite (GitHub Pages: https://doctorhobel.github.io/frost-1/), nur bei einem Release-Tag:
+  # Startseite, Installer mit dem signierten Paket dieses Releases, Emulator (fm1-base tools/make_site.py).
+  # Landet im Branch gh-pages. Einmalig nötig: Settings -> Pages -> Branch: gh-pages, / (root).
+  site:
+    needs: verify
+    if: inputs.version != '' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: build/attested
+      - name: Build the site
+        run: |
+          set -euo pipefail
+          version=${VERSION#v}
+          python3 -m pip install -q Pillow
+          sudo apt-get install -y -qq libfribidi0
+          sh tools/get_base.sh
+          # Emscripten für den Emulator, feste Version (wie fm1-base template)
+          git clone -q https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          git -C "$RUNNER_TEMP/emsdk" checkout -q a2b92777574c2feda07994cd4f1079a3dfc151f8   # emsdk 6.0.10
+          "$RUNNER_TEMP/emsdk/emsdk" install 6.0.10
+          "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.10
+          set +u; source "$RUNNER_TEMP/emsdk/emsdk_env.sh"; set -u
+          ./build.sh --web --release "$version"
+          (cd build/attested && sha256sum --check SHA256SUMS)
+          pkg="build/attested/build/release-assets/FROST-1-$version.fwsc"
+          python3 base/tools/make_site.py app "$pkg" "$version" build/site
+      - name: Push the site to gh-pages
+        run: |
+          set -euo pipefail
+          cd build/site
+          touch .nojekyll
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Seite für FROST-1 ${VERSION#v} (aus ${GITHUB_SHA::7})"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" gh-pages
