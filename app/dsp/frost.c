@@ -88,7 +88,7 @@ static const en_param_t PARAMS[P_NPARAMS] = {
     {"Journey", 0, 3, 2}, {"Speaker", 0, 2, 0}, {"Sleep", 0, 3, 0}, {"Switch", 0, 2, 0}, {"Mask", 1, 4095, 0x5AB},
     {"Prog", 0, 8, 0},
     {"Guitar 2", 0, 100, 75},
-    {"Voice", 0, 3, 1}, {"Tempo", 0, 3, 0}, {"Density", 0, 3, 1}, {"Text", 0, 2, 1},
+    {"Voice", 0, 3, 1}, {"Rate", 0, 3, 0}, {"Density", 0, 3, 1}, {"Text", 0, 2, 1},
 };
 const en_param_t *en_param_info(int i) { return &PARAMS[i < 0 ? 0 : i >= P_NPARAMS ? P_NPARAMS - 1 : i]; }
 
@@ -185,6 +185,13 @@ void en_style_recipe(int st, int16_t *p)
 /* ================================================================== Zustand, Befehle */
 volatile en_state_t en_st;
 en_riff_t en_own[EN_NOWN];
+static int own_rr;                                         /* alle Plätze belegt: dieser wird als Nächstes überschrieben */
+int en_rec_target(void)                                    /* wohin die nächste Aufnahme geht (Platz 0..7) */
+{
+    int i;
+    for (i = 0; i < EN_NOWN; i++) if (en_own[i].bars == 0) return i;
+    return own_rr;
+}
 volatile uint8_t en_own_new;
 
 enum { C_PLAY = 1, C_NEW, C_NEXT, C_PREQ, C_BANN, C_KEY, C_KEYSOFF, C_FX, C_FXOFF, C_REC, C_OUT, C_PANIC, C_SWITCH, C_SWCANCEL,
@@ -619,7 +626,7 @@ typedef struct {
 #define VX_SCREAM_NOTE 10
 #endif
 static const vxs_t VXS[3] = {
-    /* Schrei (Taschenfalten, Strohbass): dunkel (Jaros Wahl: Variante C, noch dunkler), chaotische Tonhöhe eine kleine
+    /* Schrei (Taschenfalten, Strohbass): dunkel (Variante C, noch dunkler), chaotische Tonhöhe eine kleine
      * Septime über dem Grundton, je Periode ein Rauschstoß, offener Vokal, Schwerpunkt um 0,6 kHz; heller als der Growl
      * nur durch mehr Rauschen und die offenen Vokale (a, ä statt o, u) */
     VX_SCREAM_ROW,
@@ -887,6 +894,7 @@ static void vox_syllable(void)
     static const float CL[C_N] = {0, 0.05f, 0.08f, 0.08f, 0.06f, 0.012f, 0.015f};
     const int sn = vox.snd;
     if (sn == 2) { vox_speak_start(); return; }          /* das Flüstern spricht Wörter */
+    en_st.vox_text[0] = 0;                                /* (Growl: keine Zeile; bis 20.12. stand die alte Whisper-Zeile weiter da) */
     if (vox_layer && vox.syl == 0 && !vox_layer_slot()) { vox.envt = 0.0f; vox.left = vox_layer_rest(); return; }
     const int8_t *R = VOX_RHY[sn][vox.pat % 6];
     int L = R[vox.syl];
@@ -1009,8 +1017,10 @@ static const uint8_t FEEL_OF[EN_NSTYLES][4] = {
     {FE_BLAST, FE_BLAST, FE_SKANK, FE_BLAST},  {FE_NONE, FE_NONE, FE_NONE, FE_NONE}};
 static void own_into(riff_t *R, const en_riff_t *o)
 {
-    int s, k, blen = o->rsv == 12 || o->rsv == 14 ? o->rsv : 16;
-    riff_clear(R, o->bars, blen == 14 ? M_78 : blen == 12 ? M_34 : M_44);
+    int s, k, blen, me;
+    if (o->rsv & 0x80) { me = (o->rsv >> 5) & 3; }      /* seit 20.12.: die Taktart steht mit drin (12 = 3/4 oder 6/8) */
+    else { blen = o->rsv == 12 || o->rsv == 14 ? o->rsv : 16; me = blen == 14 ? M_78 : blen == 12 ? M_34 : M_44; }   /* (älter: 12 galt als 3/4) */
+    riff_clear(R, o->bars, me);
     R->kind = RK_OWN;
     for (s = 0; s < EN_RIFF_STEPS; s++) {
         int lo = 99;
@@ -2037,7 +2047,7 @@ static int keys_own_bars;                /* Takte, die die Gitarren noch den Tas
 static int keys_pick_idx = -1;
 /* Rekorder */
 static int rec_state;                    /* 0 aus, 1 scharf (wartet auf die Eins), 2 nimmt auf */
-static int rec_step, rec_len, rec_blen = 16;
+static int rec_step, rec_len, rec_blen = 16, rec_meter;
 static en_riff_t rec_buf;
 /* Effekte */
 static uint32_t fx_on;
@@ -2494,7 +2504,7 @@ static void fx_auto(float dt)
         if (!playing || a <= 0.0f || auto_fx_wait <= 0.0f || (fx_on & 1u << auto_fx_pend)) auto_fx_pend = -1;
         else if (step_i == 0 && (vp->types & 1u << p->type) && p->intens >= vp->imin && p->intens <= vp->imax) {
             int i = auto_fx_pend; auto_fx_pend = -1;
-            if (!((i == FX_SCREAM || i == FX_GROWL || i == FX_WHISPER) && vox.kind)) fx_auto_start(i);
+            if (!((i == FX_SCREAM || i == FX_GROWL || i == FX_WHISPER) && (vox.kind || par[P_VMODE] == 0))) fx_auto_start(i);
         }
         return;
     }
@@ -2506,7 +2516,7 @@ static void fx_auto(float dt)
     if (fx_on & 1u << i) return;
     if (i == FX_SCREAM || i == FX_GROWL || i == FX_WHISPER) { if (vox.kind) return; }
     if (cpu_pct > 80 && (i == FX_SCREAM || i == FX_GROWL || i == FX_CHOIR)) return;
-    if (vox_layer && (i == FX_WHISPER || i == FX_GROWL)) return;            /* (die Vocal-Ebene singt schon) */
+    if ((vox_layer || par[P_VMODE] == 0) && (i == FX_WHISPER || i == FX_GROWL)) return;   /* (die Vocal-Ebene singt schon; Vocals Off: keine Stimme von selbst, bis 20.12. kam sie trotzdem) */
     if (vox_place(i)) { auto_fx_pend = i; auto_fx_wait = 30.0f; return; }   /* Stimmen nur, wo sie im Song hingehören */
     fx_auto_start(i);
 }
@@ -2514,7 +2524,7 @@ static void fx_auto(float dt)
 static void fx_set(int i, int on)
 {
     if (i < 0 || i >= EN_NFX) return;
-    if (i == FX_SCREAM && on) return;                     /* Scream ist abgeschaltet (Jaro, 19.12.): Klang und Code bleiben */
+    if (i == FX_SCREAM && on) return;                     /* Scream ist abgeschaltet (19.12.): Klang und Code bleiben */
     if (on) {
         if (cpu_pct > 88 && (i == FX_SCREAM || i == FX_GROWL || i == FX_WHISPER || i == FX_CHOIR)) { en_st.sheds++; return; }
         fx_on |= 1u << i; fx_t[i] = 0.0f;
@@ -2706,7 +2716,7 @@ static void on_step(void)
         if (rec_state == 1) {
             int s, k;
             rec_state = 2; rec_step = 0;
-            rec_blen = blen_now; rec_len = blen_now * (par[P_RECLEN] ? 4 : 2);
+            rec_blen = blen_now; rec_meter = cur_riff()->meter & 3; rec_len = blen_now * (par[P_RECLEN] ? 4 : 2);
             for (s = 0; s < EN_RIFF_STEPS; s++) for (k = 0; k < 3; k++) rec_buf.n[s][k] = -1;
         }
     }
@@ -2714,19 +2724,20 @@ static void on_step(void)
     if (rec_state == 2) {
         int8_t o[3] = {-1, -1, -1};
         if (nheld) key_voicing(o);
-        for (i = 0; i < 3; i++) rec_buf.n[rec_step][i] = (int8_t)(o[i] >= 0 ? o[i] - lo : -1);
+        for (i = 0; i < 3; i++) {                         /* (bis 20.12.: ein Ton unter dem Grundton galt als Pause; jetzt eine Oktave höher) */
+            int d = o[i] - lo;
+            if (o[i] < 0) d = -1; else while (d < 0) d += 12;
+            rec_buf.n[rec_step][i] = (int8_t)d;
+        }
         if (++rec_step >= rec_len) {
-            int slot, empty = -1, oldest = 0;
-            for (slot = 0; slot < EN_NOWN; slot++) if (en_own[slot].bars == 0) { empty = slot; break; }
-            static int rr;
-            if (empty < 0) { empty = rr; rr = (rr + 1) % EN_NOWN; }
-            (void)oldest;
+            int empty = en_rec_target();
+            if (empty == own_rr) own_rr = (own_rr + 1) % EN_NOWN;
             int any = 0, s2, k2;
             for (s2 = 0; s2 < rec_len; s2++) for (k2 = 0; k2 < 3; k2++) if (rec_buf.n[s2][k2] >= 0) any = 1;
             if (!any) en_own_new = 0xFF;                       /* nichts gespielt: nichts ablegen */
             else {
             rec_buf.bars = (uint8_t)(rec_len / rec_blen);
-            rec_buf.rsv = (uint8_t)(rec_len / rec_buf.bars);  /* 16tel je Takt (Taktart der Aufnahme) */
+            rec_buf.rsv = (uint8_t)(0x80 | (rec_meter << 5) | (rec_len / rec_buf.bars));  /* Taktart und 16tel je Takt der Aufnahme */
             if (rec_buf.bars == 2) { int s, k; for (s = rec_len; s < 2 * rec_len && s < EN_RIFF_STEPS; s++) for (k = 0; k < 3; k++) rec_buf.n[s][k] = rec_buf.n[s - rec_len][k]; }
             en_own[empty] = rec_buf;
             en_own_new = (uint8_t)(empty + 1);
@@ -3148,8 +3159,11 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
             a = fm_fabsf(dr + cr * 0.5f * drums_g); if (a > mp[0]) mp[0] = a;
             a = fm_fabsf(bs); if (a > mp[1]) mp[1] = a;
             a = fm_fabsf(vx); if (a > mp[5]) mp[5] = a;
-            a = fm_fabsf(pa + wi + ch); if (a > mp[6]) mp[6] = a;
-            a = fm_fabsf(bl); if (a > mp[7]) mp[7] = a;
+            {                                             /* (bis 20.12.: ATMO mit Wind, FX nur die Glocke) */
+                int chfx = (fx_on & 1u << FX_CHOIR) != 0;
+                a = fm_fabsf(pa + (chfx ? 0.0f : ch)); if (a > mp[6]) mp[6] = a;
+                a = fm_fabsf((bell_lead ? 0.0f : bl) + (chfx ? ch : 0.0f)); if (a > mp[7]) mp[7] = a;
+            }
         }
         bL[i] = dr + cr * 0.6f * drums_g + bs + pa * 0.8f + wi * 0.7f + bl * 0.6f + vx + ch;
         bR[i] = dr + cr * 0.4f * drums_g + bs + pa * 0.6f + wi * 0.9f + bl * 0.4f + vxr + chr;

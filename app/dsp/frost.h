@@ -125,6 +125,7 @@ typedef struct {
     int8_t n[EN_RIFF_STEPS][3];
 } en_riff_t;
 extern en_riff_t en_own[EN_NOWN];              /* die Oberfläche lädt / speichert sie mit dem Projekt */
+int en_rec_target(void);                       /* Platz der nächsten Aufnahme (0..7; alle belegt: der älteste) */
 extern volatile uint8_t en_own_new;            /* der Rekorder hat ein Riff abgelegt (Slot + 1); die Oberfläche speichert */
 
 /* der Render (Audio-Interrupt): n Stereo-Frames, 24 Bit in int32; gain Q12 (MASTER) */

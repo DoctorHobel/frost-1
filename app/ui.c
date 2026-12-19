@@ -115,6 +115,7 @@ static struct {
     uint32_t fx_latched;                     /* FX: eingerastet */
     uint8_t key_fx[NKEYS];                   /* FX: die Taste hält diesen Effekt (+1), 0 keiner */
     uint8_t key_unlatch[NKEYS];
+    uint8_t key_note[NKEYS];                   /* die Taste spielt einen Ton (beim Drücken gemerkt: das Loslassen gehört dazu) */
     int knob_hi, knob_hi_par;                /* zuletzt gedrehter Regler (für die Hilfe) */
     uint32_t knob_t[4];
     uint32_t enc_t[4];
@@ -135,7 +136,12 @@ static struct {
     uint32_t pend_t;                         /* zuletzt gewählt (nach 1,5 s Ruhe wird scharf geschaltet) */
     int pend_armed;
     int pic_from;                            /* aus welcher Seite der Mood-Screen kam (FX: die Tasten bleiben Effekte) */
-    uint32_t riffs_save_t;                   /* ein neues Riff wartet aufs Speichern (0: keins) */
+    uint32_t riffs_save_t;
+    uint8_t riffs_save_n;
+    uint8_t splash_play;
+    uint32_t arr_new_t;
+    uint8_t wake_enc;
+    uint32_t wake_t;                         /* der Mood-Screen wurde mit einem Dreh geweckt */                      /* Arrangeur: A4 einmal gedrückt (zweimal: neuer Song) */                     /* PLAY im Splash gedrückt */                    /* die Nummer des wartenden Riffs (Zeichen) */                   /* ein neues Riff wartet aufs Speichern (0: keins) */
     uint32_t cpu_peak, cpu_now, cpu_t;       /* Rechenlast: jetzt, Spitze seit dem Start */
     uint16_t sw_seen, sw_total;              /* Wechsel der Engine, die die Oberfläche schon kennt; 16tel beim Scharfschalten */
 } ui;
@@ -904,11 +910,12 @@ static void draw_page(void)
         int k;
         for (k = 0; k < 4; k++) {
             int p = PAGE_PAR[ui.view][k];
+            int off = proj.par[P_VMODE] == 0 || (proj.par[P_VMODE] == 2 && (p == P_VRATE || p == P_VTEXT));   /* (Growl: Silben, kein Tempo, kein Text) */
             par_text(p, proj.par[p], t);
-            cv_text(6, 26 + k * 13, &FONT_XS, par_name(p), C_GRAY);
-            cv_text(90, 26 + k * 13, &FONT_XS, t, C_HI);
+            cv_text(6, 26 + k * 13, &FONT_XS, par_name(p), off && p != P_VMODE ? C_DIM : C_GRAY);
+            cv_text(90, 26 + k * 13, &FONT_XS, off && p != P_VMODE && proj.par[P_VMODE] == 2 ? "(syllables)" : t, off && p != P_VMODE ? C_DIM : C_HI);
         }
-        cv_text(6, 80, &FONT_XS, proj.par[P_VMODE] && en_st.vox_on && en_st.vox_text[0] ? (const char *)en_st.vox_text : "-",
+        cv_text(6, 80, &FONT_XS, proj.par[P_VMODE] && proj.par[P_VMODE] != 2 && en_st.vox_on && en_st.vox_text[0] ? (const char *)en_st.vox_text : "-",
                 en_st.vox_on ? C_WHITE : C_DIM);
         break;
     }
@@ -1030,6 +1037,7 @@ static void view_set(int v)
     ui.knob_hi_par = UP_NONE;
     ui.redraw = 1;
 }
+static int pic_back(void) { return ui.pic_from == V_FX || ui.pic_from == V_VOX ? ui.pic_from : ui.last_main; }   /* zurück vom Mood-Screen: die Seite davor */
 static int is_fx_mode(void) { return ui.view == V_FX || (ui.view == V_PIC && ui.pic_from == V_FX) || (ui.btn >> B_FX & 1u); }
 
 /* Arrangeur: weiße Tasten = Songteile, dann Weiter, Bann, neuer Song */
@@ -1052,14 +1060,15 @@ static void page_reset(int b)
     int i, k;
     for (i = 0; i < (int)(sizeof PG / sizeof PG[0]); i++) {
         if (PG[i].btn != b) continue;
+        if (ui.page_from != PG[i].v1 && ui.page_from != PG[i].v2) return;   /* von einer anderen Seite: halten blättert nur (bis 20.12. setzte es zurück) */
+        int v = ui.page_from;
         en_style_recipe(proj.par[P_STYLE] % EN_NSTYLES, r);
-        for (k = 0; k < 4; k++) {
-            int p1 = PAGE_PAR[PG[i].v1][k], p2 = PAGE_PAR[PG[i].v2][k];
+        for (k = 0; k < 4; k++) {                    /* nur die Seite, die zu sehen war (bis 20.12.: beide Seiten der Taste) */
+            int p1 = PAGE_PAR[v][k];
             if (p1 >= 0) par_set(p1, r[p1]);
-            if (p2 >= 0) par_set(p2, r[p2]);
         }
-        if (ui.page_from == PG[i].v1 || ui.page_from == PG[i].v2) view_set(ui.page_from);   /* halten blättert nicht */
-        t[0] = 0; t_cat(t, PG[i].name);
+        view_set(v);                                 /* halten blättert nicht */
+        t[0] = 0; t_cat(t, PG[i].name); t_cat(t, v == PG[i].v1 ? (b == B_SEL ? " 1-4" : " 1") : (b == B_SEL ? " 5-8" : " 2"));
         ui_say(t, "RESET");                         /* (SAVE leuchtet: speichern zum Behalten) */
         ui.dirty = 1;
         return;
@@ -1096,6 +1105,7 @@ static void keys_input(uint32_t keys)
         int down = (keys & bit) && !(ui.keys & bit), up = !(keys & bit) && (ui.keys & bit);
         if (!down && !up) continue;
         ui.touch_t = now;
+        if (up && ui.key_note[k]) { ui.key_note[k] = 0; en_key(53 + (int)k, 0); continue; }   /* (bis 20.12.: nach FX blieb der Ton hängen) */
         if (is_fx_mode() || ui.key_fx[k]) {
             int i = (int)k;
             if (i >= EN_NFX) continue;                       /* (die obersten Tasten: kein Effekt) */
@@ -1126,9 +1136,11 @@ static void keys_input(uint32_t keys)
             if (a < 7) { en_part_req(a); ui_say("UP NEXT", ARR_NAME[a]); }
             else if (a == 7) { en_next_part(); ui_say("NEXT", ""); }
             else if (a == 8) { en_bann(!en_st.bann); ui_say("LOOP", en_st.bann ? "OFF" : "ON"); }
-            else new_song();
+            else if (ui.arr_new_t && now - ui.arr_new_t < 1500u) { ui.arr_new_t = 0; new_song(); }
+            else { ui.arr_new_t = now ? now : 1; ui_say("NEW SONG?", "PRESS A4 AGAIN"); }   /* (bis 20.12.: sofort, ein Fehlgriff verwarf den Song) */
             continue;
         }
+        if (down) ui.key_note[k] = 1;
         en_key(53 + (int)k, down);
     }
 }
@@ -1159,9 +1171,9 @@ static void input(void)
         uint32_t bit = 1u << k;
         int down = (btn & bit) && !(ui.btn & bit), up = !(btn & bit) && (ui.btn & bit);
         if (ui.view == V_PIC && down && k != B_PLAY && k != B_REC) {           /* Mood-Screen: eine Taste holt die Seite (HOME: Song) */
-            view_set(k == B_HOME ? V_SONG : ui.pic_from == V_FX ? V_FX : ui.last_main); ui.btn = btn; return;
+            view_set(k == B_HOME ? V_SONG : pic_back()); ui.btn = btn; return;
         }
-        if (ui.view == V_PIC && down) view_set(ui.pic_from == V_FX ? V_FX : ui.last_main);   /* PLAY, REC: wirken gleich */
+        if (ui.view == V_PIC && down) view_set(pic_back());   /* PLAY, REC: wirken gleich */
         if (down) {
             ui.page_from = ui.view;
             switch (k) {
@@ -1173,7 +1185,12 @@ static void input(void)
                 break;
             case B_REC:
                 if (en_st.rec || en_st.rec_armed) { en_rec(0); ui_say("RECORDER", "OFF"); }
-                else { en_rec(1); ui_say("REC", proj.par[P_RECLEN] ? "4 BARS FROM THE ONE" : "2 BARS FROM THE ONE"); }
+                else {
+                    int tg = en_rec_target();
+                    en_rec(1);
+                    if (en_own[tg].bars) { char t[16] = "REPLACES RIFF "; t[14] = (char)('1' + tg); t[15] = 0; ui_say("REC: ALL 8 USED", t); }
+                    else ui_say("REC", proj.par[P_RECLEN] ? "4 BARS FROM THE ONE" : "2 BARS FROM THE ONE");
+                }
                 break;
             case B_EDIT: ui.edit_t = now; break;
             case B_SAVE: ui.save_t = now; break;
@@ -1199,21 +1216,26 @@ static void input(void)
             if (k == B_EDIT && ui.edit_t) {
                 if (ui.view == V_ALBUM) {                     /* Album: den gemerkten Song laden */
                     fav_t *f = &riffs_store.fav[ui.fav_slot];
-                    if (f->used) { pend_cancel(); project_style(f->style); en_new_song(f->seed); ui_say("LOADED", ""); }
+                    if (f->used) { pend_cancel(); ui.style_t = 0; project_style(f->style); en_new_song(f->seed); ui_say("LOADED", ""); }   /* (bis 20.12. lief der Stil-Timer weiter) */
                     else ui_say("SLOT EMPTY", "");
                 } else { en_bann(!en_st.bann); ui_say("LOOP", en_st.bann ? "OFF" : "ON: THE PART LOOPS"); }
                 ui.edit_t = 0;
+            }
+            if (k == B_SAVE && ui.save_t && ui.view == V_ALBUM && (ui.style_t || pend_any())) {
+                ui_say("WAIT", "THE NEW SONG COMES FIRST");   /* sonst: alter Seed mit neuem Stil */
+                ui.save_t = 0;
             }
             if (k == B_SAVE && ui.save_t) {
                 if (ui.view == V_ALBUM) {
                     fav_t *f = &riffs_store.fav[ui.fav_slot];
                     f->seed = en_st.seed; f->style = (uint8_t)proj.par[P_STYLE]; f->used = 1;
-                    ui_say("STORED", song_title());
                     ui.riffs_dirty = 1;
                 }
-                int a = project_save(), b = riffs_save();
-                if (ui.view != V_ALBUM) ui_say(a == 0 && b == 0 ? "SAVED" : "SAVE", a == 0 && b == 0 ? "" : "ERROR");
-                ui.dirty = 0; ui.riffs_dirty = 0;
+                int a = project_save(), b = riffs_save();   /* (bis 20.12. meldete das Album STORED vor dem Schreiben) */
+                if (a == 0 && b == 0) {
+                    if (ui.view == V_ALBUM) ui_say("STORED", song_title()); else ui_say("SAVED", "");
+                    ui.dirty = 0; ui.riffs_dirty = 0;
+                } else ui_say("SAVE FAILED", "PRESS SAVE TO RETRY");
                 ui.save_t = 0;
             }
             if (k == B_FX) {
@@ -1233,7 +1255,8 @@ static void input(void)
     for (k = 0; k < NE; k++) {
         if ((e = plat_enc((int)k)) == 0) continue;
         ui.touch_t = now;
-        if (ui.view == V_PIC) view_set(ui.pic_from == V_FX ? V_FX : ui.last_main);
+        if (ui.view == V_PIC) { view_set(pic_back()); ui.wake_t = now ? now : 1; ui.wake_enc = (uint8_t)k; continue; }   /* der Dreh weckt nur (bis 20.12. änderte er schon Tempo oder Wert) */
+        if (ui.wake_t && k == ui.wake_enc && now - ui.wake_t < 400u) continue;   /* (die restlichen Rasten derselben Bewegung auch) */
         if (k == EN_SELECT) {
             if (btn >> B_HOME & 1u) {                        /* HOME halten: Tempo */
                 par_set(P_TEMPO, proj.par[P_TEMPO] + e * (now - ui.enc_t[0] < 60u ? 5 : 1));
@@ -1334,6 +1357,7 @@ static void splash_input(void)
         uint32_t f = ui.splash_fade_t ? now - ui.splash_fade_t : 0;
         if (!ui.splash_fade_t || f < ui.splash_fade_len - 300u) { ui.splash_fade_t = now; ui.splash_fade_len = 300u; }
     }
+    if (btn & ~ui.btn & (1u << B_PLAY)) ui.splash_play = 1;   /* PLAY im Splash: nach dem Ausblenden einmal (bis 20.12.: verschluckt) */
     ui.btn = btn; ui.keys = keys;
     ui.fx_used = 1;                                          /* (FX loslassen nach dem Splash: keine Seite) */
 }
@@ -1351,6 +1375,7 @@ void ui_frame(void)
             logo_seed = 0xFFFFFFFFu;                         /* (das Logo gehört wieder dem Song) */
             lcd_fill(0, 0, 240, 240, C_BLACK);
             ui.view = V_SONG; ui.redraw = 1; ui.touch_t = now;
+            if (ui.splash_play) { ui.splash_play = 0; if (!en_st.playing) { en_play(1); ui_say("PLAYING", ""); } }
         } else if (now - ui.last_draw >= 40u) { ui.last_draw = now; splash_draw(); }
         lights();
         return;
@@ -1377,10 +1402,15 @@ void ui_frame(void)
             t_int(t, en_own_new);
             en_own_new = 0;
             ui.riffs_save_t = now ? now : 1;                 /* in den Flash erst in einer Pause (oder 3 s danach) */
-            ui_say("RIFF SAVED", t);
+            ui.riffs_save_n = (uint8_t)t[0];
+            ui_say("RIFF IN RAM", t);                        /* (bis 20.12.: RIFF SAVED, bevor geschrieben war) */
         }
     }
-    if (ui.riffs_save_t && (!en_st.playing || (int32_t)(now - ui.riffs_save_t) >= 3000)) { ui.riffs_save_t = 0; riffs_save(); }
+    if (ui.riffs_save_t && (!en_st.playing || (int32_t)(now - ui.riffs_save_t) >= 3000)) {
+        char t[2] = {(char)ui.riffs_save_n, 0};
+        ui.riffs_save_t = 0;
+        if (riffs_save() == 0) ui_say("RIFF SAVED", t); else { ui_say("SAVE FAILED", "PRESS SAVE TO RETRY"); ui.riffs_dirty = 1; }
+    }
     /* Rechenlast (für die Messung am Gerät: Setup) */
     {
         uint32_t c = plat_cpu_pct();
@@ -1403,6 +1433,8 @@ void ui_frame(void)
         static const uint32_t AFTER[5] = {0, 10000u, 30000u, 60000u, 180000u};
         if ((int32_t)(now - ui.touch_t) > (int32_t)AFTER[proj.pic_after % 5]) view_set(V_PIC);
     }
+    if (ui.msg_until && en_st.stopping && ui.msg[0][0] == 'E' && ui.msg[0][1] == 'N' && ui.msg[0][2] == 'D' && !ui.msg[0][3] && now + 200u >= ui.msg_until)
+        ui.msg_until = now + 200u;                           /* "END AT BAR END" bleibt bis zur Eins (bis 20.12.: 1,5 s) */
     if (ui.msg_until && now >= ui.msg_until) { ui.msg_until = 0; ui.redraw = 1; }
     if (en_st.stopping) ui.redraw = 1;
     if (en_st.steps != last_steps || en_st.fx_on != last_fx || en_st.part_i != last_part) {

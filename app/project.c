@@ -87,6 +87,12 @@ static void take_old(const int16_t *par, const int16_t *slot, int np)   /* die e
         for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][p] = slot[s * np + p];
     }
 }
+static void glvl2_from_glvl(void);
+static void new_from_style(int np)                      /* Werte, die das alte Format nicht kannte: vom aktiven Stil (bis 20.12.: von Raw) */
+{
+    int p, st = ((proj.par[P_STYLE] % EN_NSTYLES) + EN_NSTYLES) % EN_NSTYLES;
+    for (p = np; p < P_NPARAMS; p++) if (!global_par(p)) proj.par[p] = proj.slot[st][p];
+}
 static int old_ok(void)
 {
     int p, s;
@@ -103,6 +109,8 @@ static int project_from_v1(const project_v1_t *o)
     int s;
     if (o->magic != PROJ_MAGIC || o->format != 1u) return -1;
     take_old(o->par, &o->slot[0][0], V1_NP);
+    new_from_style(V1_NP);
+    glvl2_from_glvl();                                   /* (bis 20.12.: Gitarre 2 auf 75) */
     proj.par[P_CMASK] = mask_of(proj.par);
     for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][P_CMASK] = mask_of(proj.slot[s]);
     proj.pic_after = (uint8_t)(o->pic_after ? (o->pic_after > 3 ? 4 : o->pic_after + 1) : 0);
@@ -113,6 +121,8 @@ static int project_from_v2(const project_v2_t *o)
 {
     if (o->magic != PROJ_MAGIC || o->format != 2u) return -1;
     take_old(o->par, &o->slot[0][0], V2_NP);
+    new_from_style(V2_NP);
+    glvl2_from_glvl();
     proj.pic_after = o->pic_after;
     proj.leds = o->leds;
     return old_ok();
@@ -128,6 +138,7 @@ static int project_from_v3(const project_v3_t *o)
 {
     if (o->magic != PROJ_MAGIC || (o->format != 3u && o->format != 5u)) return -1;
     take_old(o->par, &o->slot[0][0], V3_NP);
+    new_from_style(V3_NP);
     glvl2_from_glvl();
     proj.pic_after = o->pic_after;
     proj.leds = o->leds;
@@ -143,6 +154,7 @@ static int project_from_v4(const project_v4_t *o)
         proj.par[p] = o->par[p];
         for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][p] = o->slot[s][p];
     }
+    new_from_style(V3_NP);
     glvl2_from_glvl();
     proj.pic_after = o->pic_after;
     proj.leds = o->leds;

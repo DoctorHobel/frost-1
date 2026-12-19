@@ -506,6 +506,25 @@ static void vox_tests(void)
     for (i = 0; i < (int)(sizeof VWORDS / sizeof VWORDS[0]); i++) for (k = 0; VWORDS[i].ph[k] != 0xFF; k++) bad += (VWORDS[i].ph[k] & 0x7F) >= VP_COUNT;
     check(bad == 0, "Fluestern: alle Laute in der Lauttabelle");
 }
+static void rec_tests(void)                     /* Rekorder (20.12.): Taktart mitgespeichert, Zielplatz sichtbar */
+{
+    static riff_t R; en_riff_t o; int i;
+    memset(&o, 0, sizeof o); o.bars = 2;
+    for (i = 0; i < EN_RIFF_STEPS; i++) o.n[i][0] = o.n[i][1] = o.n[i][2] = -1;
+    o.rsv = 12; own_into(&R, &o);
+    check((R.meter & 3) == M_34, "Rekorder: altes Riff mit 12 Sechzehnteln bleibt 3/4");
+    o.rsv = (uint8_t)(0x80 | (M_68 << 5) | 12); own_into(&R, &o);
+    check((R.meter & 3) == M_68 && R.blen == 12, "Rekorder: neues Riff merkt 6/8");
+    o.rsv = (uint8_t)(0x80 | (M_34 << 5) | 12); own_into(&R, &o);
+    check((R.meter & 3) == M_34, "Rekorder: neues Riff merkt 3/4");
+    en_riff_t keep[EN_NOWN]; memcpy(keep, en_own, sizeof keep);
+    memset(en_own, 0, sizeof en_own); en_own[0].bars = 2;
+    check(en_rec_target() == 1, "Rekorder: Ziel ist der erste freie Platz");
+    for (i = 0; i < EN_NOWN; i++) en_own[i].bars = 2;
+    own_rr = 5;
+    check(en_rec_target() == 5, "Rekorder: alle belegt, Ziel ist der naechste zum Ueberschreiben");
+    memcpy(en_own, keep, sizeof keep); own_rr = 0;
+}
 int main(void)
 {
     float p1 = pitch_of(1.0f), p2 = pitch_of(2.6f);
@@ -531,5 +550,6 @@ int main(void)
     climax_tests();
     stop_tests();
     vox_tests();
+    rec_tests();
     return fails ? 1 : 0;
 }

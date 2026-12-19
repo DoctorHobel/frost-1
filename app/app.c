@@ -42,17 +42,20 @@ int app_expect(const char *what, int *got)
     }
     else if (!strcmp(what, "cmask")) *got = proj.par[P_CMASK];
     else if (!strcmp(what, "keysmode")) *got = proj.par[P_KEYS];
+    else if (!strcmp(what, "keynotes")) { int k, n = 0; for (k = 0; k < NKEYS; k++) n += ui.key_note[k] != 0; *got = n; }   /* Tasten, die gerade einen Ton halten */
+    else if (!strcmp(what, "msg_riff")) *got = ui.msg[0][0] == 'R' && ui.msg[0][5] == 'S';   /* "RIFF SAVED" steht da */
     else if (!strcmp(what, "migrate_v1")) {              /* ein Speicherstand von 0.1-beta: lädt er? (stellt danach zurück) */
         static project_v1_t o;
         project_t keep = proj;
         int p, s, ok;
         o.magic = PROJ_MAGIC; o.format = 1u; o.pic_after = 2; o.leds = 1;
         { int16_t r[P_NPARAMS]; en_style_recipe(ST_SYMPH, r); for (p = 0; p < V1_NP; p++) o.par[p] = r[p]; }
-        o.par[P_STYLE] = ST_SYMPH; o.par[P_TEMPO] = 123; o.par[P_SCALE] = 2;
+        o.par[P_STYLE] = ST_SYMPH; o.par[P_TEMPO] = 123; o.par[P_SCALE] = 2; o.par[P_GLVL] = 44;
         for (s = 0; s < EN_NSTYLES; s++) { int16_t r[P_NPARAMS]; en_style_recipe(s, r); for (p = 0; p < V1_NP; p++) o.slot[s][p] = r[p]; }
         ok = project_from_v1(&o) == 0 && proj.par[P_TEMPO] == 123 && proj.par[P_STYLE] == ST_SYMPH &&
              proj.par[P_CMASK] == (int16_t)en_scale_mask(2) && proj.par[P_SWITCH] == 0 && proj.pic_after == 3 &&
-             proj.slot[ST_GAZE][P_CMASK] == (int16_t)en_scale_mask(proj.slot[ST_GAZE][P_SCALE]);
+             proj.slot[ST_GAZE][P_CMASK] == (int16_t)en_scale_mask(proj.slot[ST_GAZE][P_SCALE]) &&
+             proj.par[P_GLVL2] == 44;                        /* (Gitarre 2 = der alte Gitarrenpegel, nicht 75) */
         o.format = 7u;
         ok = ok && project_from_v1(&o) != 0;                 /* ein fremdes Format: nicht übernommen */
         proj = keep;
@@ -102,6 +105,8 @@ int app_expect(const char *what, int *got)
         o.slot[ST_ATMO][P_GLVL] = 33;
         ok = project_from_v3(&o) == 0 && proj.par[P_TEMPO] == 201 && proj.par[P_GLVL] == 41 && proj.par[P_GLVL2] == 41 &&
              proj.slot[ST_ATMO][P_GLVL2] == 33 && proj.par[P_VMODE] == 1 && proj.slot[ST_NIGHT][P_VMODE] == 0;
+        o.par[P_STYLE] = ST_NIGHT;                           /* aktiv Nightwatch: die neuen Werte von Nightwatch (Vocals aus), nicht von Raw */
+        ok = ok && project_from_v3(&o) == 0 && proj.par[P_VMODE] == 0 && proj.par[P_STYLE] == ST_NIGHT;
         proj = keep;
         *got = ok;
     }

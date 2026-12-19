@@ -11,6 +11,12 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/audit"
 os.makedirs(OUT, exist_ok=True)
 SR = 44100
 FINDINGS = []
+# Effekte und Werte über ihre Namen, aus dem Quelltext (bis 20.12.: feste Nummern, die nach dem Umbau falsch waren)
+import re as _re
+_h = open("app/dsp/frost.h").read(); _e = _re.sub(r"/\*.*?\*/", "", _h[_h.index("enum {"):_h.index("P_NPARAMS")], flags=_re.S)
+PI = {n: i for i, n in enumerate(_re.findall(r"\b(P_[A-Z0-9_]+)\b", _e))}
+_c = open("app/dsp/frost.c").read()
+FXI = {n: i for i, n in enumerate(_re.findall(r'"([^"]*)"', _re.search(r"EN_FX_NAME\[EN_NFX\] = \{(.*?)\};", _c, _re.S).group(1)))}
 
 def finding(area, ok, what, detail=""):
     FINDINGS.append({"area": area, "ok": bool(ok), "what": what, "detail": detail})
@@ -25,6 +31,8 @@ def run(name, lines, prelude=True):
     with open(script, "w") as f:
         f.write("\n".join((PRELUDE if prelude else []) + lines) + "\n")
     r = subprocess.run([HOST, script, d], capture_output=True, text=True, timeout=600)
+    if r.returncode != 0:                                                            # (bis 20.12.: ein Abbruch blieb unbemerkt)
+        finding("Host", False, f"{name}: der Simulator endete mit Code {r.returncode}", (r.stdout + r.stderr)[-300:])
     return d, r.stdout + r.stderr
 
 def load(path):
@@ -255,7 +263,8 @@ cc = load(f"{calm_d}/a.wav")
 NAMES = ["Blast jetzt", "Halftime", "Raserei", "Feedback", "Pick-Slide", "Dive", "Dissonanz", "Harmonie", "Palm Mute",
          "Fill", "Becken-Wand", "Tom-Ritual", "Glocke", "Reverse", "Ewiger Hall", "Keller",
          "Schrei", "Growl", "Fluestern", "Moenchschor", "Sturm"]        # (Zerfall, Stutter, Pumpen, Gate: gestrichen am 19.12.)
-SCREAM_OFF = 16                                                   # Schrei: abgeschaltet (19.12.), die Taste bleibt stumm
+SCREAM_OFF = FXI["Scream (off)"]                                  # Schrei: abgeschaltet (19.12.), die Taste bleibt stumm
+finding("Tests", len(NAMES) == len(FXI), "Die Effektliste des Tests passt zur Firmware", f"{len(NAMES)} im Test, {len(FXI)} in der Firmware")
 fx_res = []
 for i, nm in enumerate(NAMES):
     d, log = run(f"fx{i:02d}", fxl(i, i in CALM))
@@ -334,7 +343,7 @@ finding("Rekorder", "FAIL" not in log, "REC ohne Tasten: kein leeres Riff gespei
 # Auto-FX hoch: Stimmen und Chor dürfen nie stehen bleiben (auch über Stilwechsel)
 lines = START + ["tap FX", "tap FX", "spin K1 -3", "tap FX", "tap PLAY", "wait 2000", "tap FX", "spin K2 100"]   # (Vocals aus)
 for k in range(7):          # sieben Wechsel: zurück bei Raw (die Nachtwache hat ihren eigenen Chor)
-    lines += ["wait 22000", "turn PRESET 1 150"]
+    lines += ["wait 22000", "turn PRESET 1", "wait 500", "turn PRESET 1 150"]   # (der erste Dreh weckt nur den Mood-Screen)
 lines += ["spin K2 -100", "tap FX", "wait 12000", "expect vox 0", "expect choir 0", "wav a.wav", "wait 4000"]
 d, log = run("autofx_long", lines, prelude=False)
 finding("Effekte", "FAIL" not in log, "Auto-FX 100, 154 s, sieben Stilwechsel: danach keine haengende Stimme, kein haengender Chor",
@@ -552,8 +561,8 @@ finding("Generator", all(same), "Gleicher Seed ergibt bitgleich gleiches Audio (
 # (Rechenlast: tests/cost.py gegen tests/cost_ref.json)
 # Stimmen (Schrei, Growl, Flüstern) solo: sie singen Phrasen mit Atempausen, sind gedoppelt (links und rechts nicht gleich)
 # und setzen beim Drücken sofort ein (die erste Silbe auf dem nächsten 16tel)
-VMUTE = ["t=0 set=39:0", "t=0 set=49:0"] + [f"t=0 set={p}:0" for p in (13, 48, 15, 17, 21, 31, 32)]   # (48: Gitarre 2)
-for fx, nm in ((17, "Growl"), (18, "Fluestern")):
+VMUTE = [f"t=0 set={PI[p]}:0" for p in ("P_FXAUTO", "P_VMODE", "P_GLVL", "P_GLVL2", "P_LLVL", "P_BLVL", "P_DLVL", "P_ATMO", "P_WIND")]
+for fx, nm in ((FXI["Growl"], "Growl"), (FXI["Whisper"], "Fluestern")):
     f = f"{OUT}/vox_{fx}.wav"
     subprocess.run([SK, "0", "14", f, "666"] + VMUTE + [f"t=1 fxon={fx}"], capture_output=True, check=True)
     w = wave.open(f); x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2).astype(float) / 32768
@@ -567,9 +576,17 @@ for fx, nm in ((17, "Growl"), (18, "Fluestern")):
     finding("Stimmen", rc < 0.9, f"{nm}: gedoppelt (links und rechts nicht gleich)", f"Korrelation {rc:.2f}")
     finding("Stimmen", onset < 0.25, f"{nm}: setzt beim Druecken sofort ein", f"nach {onset * 1000:.0f} ms")
 # Speicherstände von 0.3.1-beta (Format 3) und 0.4-beta (Format 4, mit dem Generator-Schalter) laden; Setup 2 ohne Schalter
-d, log = run("gen_saves", ["wait 3000", "expect migrate_v3 1", "expect migrate_v4 1", "tap GLO", "tap GLO", "wait 300", "shot setup2.png"])
+d, log = run("gen_saves", ["wait 3000", "expect migrate_v3 1", "expect migrate_v4 1", "expect migrate_v5 1", "tap GLO", "tap GLO", "wait 300", "shot setup2.png"])
 finding("Generator", "FAIL" not in log, "Speicherstaende 0.3.1 und 0.4-beta laden (der Generator-Schalter faellt weg)",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
+
+# Fixes vom 20.12.: eine gehaltene Taste über die FX-Seite; der Mood-Screen weckt, ohne das Tempo zu ändern
+d, log = run("hold_fx", ["wait 3000", "key 5 down", "wait 400", "expect keynotes 1", "tap FX", "wait 200", "key 5 up", "wait 300",
+                         "expect keynotes 0", "tap FX", "tap FX", "key 7 down", "wait 300", "press FX", "key 7 up", "release FX", "wait 200", "expect keynotes 0"])
+finding("Bedienung", "FAIL" not in log, "Gehaltene Taste: Loslassen auf der FX-Seite beendet den Ton", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
+d, log = run("wake_tempo", ["wait 1000", "expect tempo 190", "wait 11000", "expect view 2", "turn K1 3",
+                            "wait 300", "expect view 0", "expect tempo 190"])
+finding("Bedienung", "FAIL" not in log, "Mood-Screen: der erste Dreh weckt nur (Tempo bleibt)", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
 
 # ------------------------------------------------------------------ 8 Bildschirme
 shots = ["wait 3000", "shot song.png", "tap HOME", "shot album.png", "tap HOME", "wait 300", "shot pic.png", "tap HOME", "wait 300",
