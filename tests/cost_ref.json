@@ -1,0 +1,75 @@
+{
+ "Raw": {
+  "kern1": 1453.4,
+  "kern2": 1027.5
+ },
+ "Atmo": {
+  "kern1": 1382.4,
+  "kern2": 971.0
+ },
+ "DSBM": {
+  "kern1": 1297.0,
+  "kern2": 983.1
+ },
+ "Symph": {
+  "kern1": 1589.5,
+  "kern2": 1020.6
+ },
+ "Gaze": {
+  "kern1": 1136.9,
+  "kern2": 952.2
+ },
+ "Dissonant": {
+  "kern1": 1217.3,
+  "kern2": 1003.9
+ },
+ "Nachtwache": {
+  "kern1": 1098.0,
+  "kern2": 816.2
+ },
+ "Raw + Scream": {
+  "kern1": 1621.0,
+  "kern2": 1027.5
+ },
+ "Raw + Growl": {
+  "kern1": 1625.5,
+  "kern2": 1027.5
+ },
+ "Raw + Whisper": {
+  "kern1": 1624.3,
+  "kern2": 1027.3
+ },
+ "Raw + Monk choir": {
+  "kern1": 1622.5,
+  "kern2": 1027.5
+ },
+ "Raw + Choir + Scream": {
+  "kern1": 1790.1,
+  "kern2": 1027.5
+ },
+ "Atmo + Choir + Whisper": {
+  "kern1": 1619.1,
+  "kern2": 971.0
+ },
+ "Songstart Raw": {
+  "start": 26213
+ },
+ "Songstart Atmo": {
+  "start": 16616
+ },
+ "Songstart DSBM": {
+  "start": 16267
+ },
+ "Songstart Symph": {
+  "start": 23294
+ },
+ "Songstart Gaze": {
+  "start": 16730
+ },
+ "Songstart Dissonant": {
+  "start": 21182
+ },
+ "Songstart Nachtwache": {
+  "start": 22123
+ }
+}

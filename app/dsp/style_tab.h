@@ -306,3 +306,31 @@ static const style_tab_t STAB[EN_NSTYLES] = {
      {4, 3, 2}, 50, {3, 2, 2, 3, 0}, 2, 2, {2, 3, 2, 3}, {1, 0, 0, 0, 0, 0, 0},
      sizeof SF_NIGHT / sizeof SF_NIGHT[0], SF_NIGHT, 100, {4, 4}, 1, 0, 0, 0, 30,
      {0, 0, 0}, {0, 0, 0}, 0, 1}};
+
+/* ------------------------------------------------------------------ Gesang (Effekte Scream, Growl, Whisper)
+ * Phrasen als Silbenlängen in 16teln, negativ: Pause (Atem), 0: Ende der Phrase. Nach jeder Phrase wird neu gewählt.
+ * Stimmen: 0 Schrei, 1 Growl, 2 Flüstern. */
+static const int8_t VOX_RHY[3][6][10] = {
+    /* Schrei: lang gehaltene Schreie und rhythmische Phrasen auf den Achteln des Riffs */
+    {{8, 8, -8, 0}, {16, -8, 0}, {12, 4, -16, 0}, {2, 2, 2, 2, 4, 4, -8, 0}, {4, 4, 4, 4, 8, -8, 0}, {2, 2, 4, 2, 2, 12, -8, 0}},
+    /* Growl: kürzer, auf den Vierteln */
+    {{4, 4, 8, -8, 0}, {8, 8, -16, 0}, {2, 2, 2, 2, 8, -8, 0}, {6, 2, 8, -8, 0}, {4, 4, 4, 4, -16, 0}, {12, 4, -8, 0}},
+    /* Flüstern: kurze Silben, unregelmäßig wie gesprochen */
+    {{1, 1, 2, 1, 1, 2, -4, 0}, {2, 1, 1, 2, 2, -6, 0}, {1, 2, 1, 2, 4, -8, 0}, {1, 1, 1, 1, 2, 2, -4, 0}, {2, 2, 1, 1, 4, -6, 0},
+     {3, 1, 2, 2, -8, 0}}};
+/* Vokale je Stimme (Gewichte a e i o u ä) und Konsonanten am Silbenanfang (Gewichte keiner h s sch f t k) */
+static const uint8_t VOX_VW[3][6] = {{4, 3, 1, 1, 0, 5}, {2, 0, 0, 5, 4, 1}, {3, 3, 2, 2, 2, 1}};
+static const uint8_t VOX_CW[3][7] = {{6, 2, 0, 1, 0, 1, 1}, {5, 3, 0, 0, 0, 1, 2}, {2, 3, 3, 2, 2, 2, 2}};
+/* Tonhöhe je Silbe (Halbtöne über der Lage der Stimme), Ansatz von unten, Fall auf der letzten langen Silbe */
+static const int8_t VOX_PITCH[3][4] = {{0, 2, 3, -2}, {0, 0, -1, 1}, {0, 0, 0, 0}};
+static const int8_t VOX_SCOOP[3] = {-3, -1, 0}, VOX_FALL[3] = {-7, -3, 0};
+/* Wo Auto-FX die Stimmen einsetzt: Teiltypen (Bit je PT_), Intensität von..bis, Länge in Takten. Sie beginnen auf der
+ * Eins. Schrei und Growl in den lauten Hauptteilen, Flüstern in den ruhigeren Stellen, der Chor in Intro, C, Bridge,
+ * Höhepunkt und Outro. Passt der Teil gerade nicht, wartet die Stimme bis zu 30 s auf einen passenden. Von Hand gehen alle Effekte immer. */
+typedef struct { uint8_t fx, types, imin, imax, bars; } vox_place_t;
+#define PTB(t) (1u << (t))
+static const vox_place_t VOX_PLACE[] = {
+    {FX_SCREAM, PTB(PT_A) | PTB(PT_B) | PTB(PT_C) | PTB(PT_CLIMAX), 3, 5, 4},
+    {FX_GROWL, PTB(PT_A) | PTB(PT_B) | PTB(PT_C), 3, 5, 4},
+    {FX_WHISPER, PTB(PT_INTRO) | PTB(PT_B) | PTB(PT_C) | PTB(PT_BRIDGE) | PTB(PT_OUTRO), 0, 3, 4},
+    {FX_CHOIR, PTB(PT_INTRO) | PTB(PT_C) | PTB(PT_BRIDGE) | PTB(PT_CLIMAX) | PTB(PT_OUTRO), 0, 5, 4}};

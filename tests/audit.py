@@ -393,7 +393,7 @@ finding("Lautsprecher", lowfrac(sp) < lowfrac(hp) - 6 and np.abs(sp).max() < 0.6
 
 # ------------------------------------------------------------------ 9 Generator v2 (Komposition): messbar
 # Die Struktur aus tests/gen_probe.c (Teile, Phrasen, Übergänge, Riffs je 16tel), je Stil 30 Songs; dazu Bitgleichheit
-# (gleicher Seed; derselbe Klang wie 0.4-beta) und Callgrind (Songstart gegen 0.3.1, Engine gegen 0.4-beta).
+# (gleicher Seed; derselbe Klang). Die Rechenlast misst tests/cost.py.
 import hashlib, shutil, tempfile
 from collections import Counter
 STYLE_NM = ["Raw", "Atmo", "DSBM", "Symph", "Gaze", "Dissonant", "War", "Nachtwache"]
@@ -547,54 +547,23 @@ def md5_render(exe, st, secs, seed, *extra):
     h = hashlib.md5(open(f, "rb").read()).hexdigest(); os.remove(f); return h
 same = [md5_render(SK, st, 60, 4242) == md5_render(SK, st, 60, 4242) for st in GSTY]
 finding("Generator", all(same), "Gleicher Seed ergibt bitgleich gleiches Audio (60 s je Stil)", ", ".join(f"{STYLE_NM[s]} {'gleich' if ok else 'ANDERS'}" for s, ok in zip(GSTY, same)))
-def old_src(ref, d, files):
-    if subprocess.run(["git", "cat-file", "-e", ref], capture_output=True).returncode:
-        subprocess.run(["git", "fetch", "-q", "--depth=1", "origin", ref], capture_output=True)
-    os.makedirs(d, exist_ok=True)
-    for f in files:
-        r = subprocess.run(["git", "show", f"{ref}:app/dsp/{f}"], capture_output=True)
-        if r.returncode: return False
-        open(os.path.join(d, f), "wb").write(r.stdout)
-    return True
-OLD = os.path.join(OUT, "ref_af7395c")                  # 0.3.1-beta: der Generator vor v2 (Kosten)
-HAVE_OLD = old_src("af7395c7eedab020cba056574a14238032f6bfeb", OLD, ("frost.c", "frost.h"))
-OLD4 = os.path.join(OUT, "ref_2c809d1")                 # 0.4-beta: Generator v2 mit dem Schalter Klassisch / Neu
-HAVE_OLD4 = old_src("2c809d1af0390059d64bc7bf361de3dea27748d7", OLD4, ("frost.c", "frost.h", "style_tab.h"))
-if HAVE_OLD:
-    OSK = f"{OUT}/sketch_old"
-    subprocess.run(["gcc", "-O2", "-w", "-DEN_HOST", f"-I{OLD}", "-Ibase/include", "-o", OSK, "tools/sketch.c", f"{OLD}/frost.c", "-lm"], check=True)
-if HAVE_OLD4:
-    OSK4 = f"{OUT}/sketch_04"
-    subprocess.run(["gcc", "-O2", "-w", "-DEN_HOST", f"-I{OLD4}", "-Ibase/include", "-o", OSK4, "tools/sketch.c", f"{OLD4}/frost.c", "-lm"], check=True)
-# Callgrind: der Songstart (Struktur und erstes Riff im Audio-Block, gegen 0.3.1) und die Engine (gegen 0.4-beta, derselbe Klang)
-def ir(cmd, fn):
-    r = subprocess.run(["valgrind", "--tool=callgrind", f"--toggle-collect={fn}", "--callgrind-out-file=/dev/null"] + cmd, capture_output=True, text=True)
-    m = [l for l in r.stderr.splitlines() if "Collected" in l]
-    return int(m[-1].split()[-1]) if m else 0
-if shutil.which("valgrind") and HAVE_OLD:
-    OGP = f"{OUT}/gen_probe_old"
-    subprocess.run(["gcc", "-O2", "-w", "-DEN_HOST", "-DGP_OLD", f'-DGP_SRC="{os.path.abspath(OLD)}/frost.c"', f"-I{OLD}", "-Ibase/include",
-                    "-o", OGP, "tests/gen_probe.c", "-lm"], check=True)
-    OLDMAX = max(ir([OGP, "cost", str(s), "20"], "gp_starts") / 20 for s in STY)   # der teuerste Songstart von 0.3.1
-    for st in GSTY:
-        o, n = ir([OGP, "cost", str(st), "40"], "gp_starts") / 40, ir([GP, "cost", str(st), "40"], "gp_starts") / 40
-        sres = subprocess.run(["valgrind", "--tool=callgrind", "--toggle-collect=gp_step", "--callgrind-out-file=/dev/null", GP, "cost", str(st), "40"],
-                              capture_output=True, text=True)
-        steps = int([l for l in sres.stdout.splitlines() if l.startswith("steps")][0].split()[1])
-        per = int([l for l in sres.stderr.splitlines() if "Collected" in l][-1].split()[-1]) / max(steps, 1)
-        finding("Callgrind", n <= o or n <= OLDMAX, f"{STYLE_NM[st]}: Songstart im Audio-Block nicht teurer (Neu gegen 0.3.1; oder unter dem teuersten Songstart von 0.3.1)",
-                f"{n / 1000:.0f}k gegen {o / 1000:.0f}k Instruktionen (teuerster 0.3.1: {OLDMAX / 1000:.0f}k); danach {steps / 40:.0f} Bauschritte zu je {per / 1000:.0f}k (einer je Block)")
-    if HAVE_OLD4:
-        for st in (0, 2):
-            o, n = ir([OSK4, str(st), "20", "/dev/null", "777", "t=0 set=39:0"], "en_render"), ir([SK, str(st), "20", "/dev/null", "777", "t=0 set=39:0"], "en_render")
-            finding("Callgrind", n <= o * 1.01, f"{STYLE_NM[st]}: Engine je Sample nicht teurer als 0.4-beta (derselbe Seed, 20 s; hoechstens +1 %)", f"{100 * (n / o - 1):+.2f} %")
-    if os.environ.get("FROST_CALLGRIND"):              # lang: ganze Songs, Neu gegen 0.3.1 (Inhalt verschieden)
-        for st in GSTY:
-            o = sum(ir([OSK, str(st), "300", "/dev/null", str(sd), "t=0 set=39:0"], "en_render") for sd in (777, 1234, 9001))
-            n = sum(ir([SK, str(st), "300", "/dev/null", str(sd), "t=0 set=39:0"], "en_render") for sd in (777, 1234, 9001))
-            finding("Callgrind", n <= o * 1.01, f"{STYLE_NM[st]}: Audio-Pfad ueber ganze Songs (3 x 5 min, Neu gegen 0.3.1)", f"{100 * (n / o - 1):+.2f} %")
-else:
-    finding("Callgrind", True, "Callgrind (Info)", "nicht gemessen: valgrind oder der alte Stand fehlt")
+# (Rechenlast: tests/cost.py gegen tests/cost_ref.json)
+# Stimmen (Schrei, Growl, Flüstern) solo: sie singen Phrasen mit Atempausen, sind gedoppelt (links und rechts nicht gleich)
+# und setzen beim Drücken sofort ein (die erste Silbe auf dem nächsten 16tel)
+VMUTE = ["t=0 set=39:0"] + [f"t=0 set={p}:0" for p in (13, 15, 17, 21, 31, 32)]
+for fx, nm in ((20, "Schrei"), (21, "Growl"), (22, "Fluestern")):
+    f = f"{OUT}/vox_{fx}.wav"
+    subprocess.run([SK, "0", "14", f, "666"] + VMUTE + [f"t=1 fxon={fx}"], capture_output=True, check=True)
+    w = wave.open(f); x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2).astype(float) / 32768
+    L, R = x[:, 0], x[:, 1]
+    seg = L[int(SR * 2):int(SR * 13)]
+    e = np.array([db(seg[k:k + 2205]) for k in range(0, len(seg) - 2205, 2205)])
+    rest = float(np.mean(e < e.max() - 20))
+    onset = next((k * 0.01 for k in range(200) if db(L[int(SR * (1 + k * 0.01)):int(SR * (1.01 + k * 0.01))]) > e.max() - 25), 9.9)
+    rc = float(np.corrcoef(L[int(SR * 2):int(SR * 13)], R[int(SR * 2):int(SR * 13)])[0, 1])
+    finding("Stimmen", 0.04 < rest < 0.6, f"{nm}: singt Phrasen mit Atempausen", f"{rest * 100:.0f} % der Zeit Pause")
+    finding("Stimmen", rc < 0.9, f"{nm}: gedoppelt (links und rechts nicht gleich)", f"Korrelation {rc:.2f}")
+    finding("Stimmen", onset < 0.25, f"{nm}: setzt beim Druecken sofort ein", f"nach {onset * 1000:.0f} ms")
 # Speicherstände von 0.3.1-beta (Format 3) und 0.4-beta (Format 4, mit dem Generator-Schalter) laden; Setup 2 ohne Schalter
 d, log = run("gen_saves", ["wait 3000", "expect migrate_v3 1", "expect migrate_v4 1", "tap GLO", "tap GLO", "wait 300", "shot setup2.png"])
 finding("Generator", "FAIL" not in log, "Speicherstaende 0.3.1 und 0.4-beta laden (der Generator-Schalter faellt weg)",

@@ -584,79 +584,165 @@ static inline float wind_tick(void)
     return bq(&wind.bp, fnoise()) * wind.lvl;
 }
 
-/* ================================================================== Stimmen (Formantsynthese) */
-static const float VOWEL[5][3] = {{800, 1150, 2900}, {400, 1700, 2600}, {300, 2200, 3000}, {450, 800, 2830}, {325, 700, 2530}};
-enum { V_A, V_E, V_I, V_O, V_U };
+/* ================================================================== Stimmen (Formantsynthese nach Klatt)
+ * Quelle: Glottis-Puls (Ableitung von x² − x³ in der offenen Phase, wie KLGLOTT88), je Periode Zittern, Schimmern und
+ * jede zweite Periode leiser (Strohbass, Subharmonische); Hauchrauschen im Takt der Glottis, beim Schrei dazu Rauheit
+ * (Rauschen im Puls, schnelle unregelmäßige Lautstärke). Parallele Formanten F1..F4 mit Bandbreiten (Klatt 1980,
+ * Hillenbrand 1995). Konsonanten als Rauschstoß am Silbenanfang. Die Stimme singt Phrasen: Silben auf dem 16tel-Raster
+ * (Rhythmen in style_tab.h), Tonhöhe mit Ansatz von unten und Fall am Phrasenende, danach Atempause.
+ * Doppelung: rechts eine zweite, leicht schwankend verzögerte Spur. Eigener Zufall: eine Stimme ändert den Song nicht. */
+enum { V_A, V_E, V_I, V_O, V_U, V_AE, V_N };
+static const float VOWEL[V_N][4] = {{730, 1090, 2440, 3400}, {530, 1840, 2480, 3500}, {290, 2250, 3000, 3600},
+                                    {570, 840, 2410, 3300}, {320, 870, 2240, 3300}, {660, 1720, 2410, 3400}};
+static const float VBW[4] = {90, 110, 160, 250};                       /* Bandbreiten der Formanten (Hz) */
+enum { C_NONE, C_H, C_S, C_SCH, C_F, C_T, C_K, C_N };                  /* Konsonant am Silbenanfang */
+/* der Klang je Stimme (0 Schrei, 1 Growl, 2 Flüstern) */
 typedef struct {
-    int kind;                            /* 0 aus, FX_SCREAM, FX_GROWL, FX_WHISPER */
-    float ph, f0, amp, tgt, jit, sub;
-    float fv[3], ft[3];
-    bq_t f[3], hp, lp;
-    int cnt, syl;
+    float fmul, bwmul, oq, voiced, jit, shim, sub, asp, rasp, drive, hp, lp, g[4], vol;
+} vxs_t;
+static const vxs_t VXS[3] = {
+    /* Schrei: hoch, gepresst (kurze offene Phase), viel Rauschen im Puls, F3/F4 stark (Kreischen um 2,5..4 kHz) */
+    {1.14f, 2.0f, 0.40f, 0.35f, 0.08f, 0.45f, 0.40f, 0.35f, 1.40f, 4.0f, 320.0f, 7500.0f, {0.7f, 0.9f, 1.0f, 0.85f}, 1.70f},
+    /* Growl: tief, Strohbass (jede zweite Periode schwach), Taschenfalten-Rauschen, dunkel */
+    {0.80f, 1.5f, 0.55f, 0.65f, 0.09f, 0.45f, 0.70f, 0.35f, 0.70f, 6.0f, 70.0f, 3200.0f, {1.0f, 0.8f, 0.45f, 0.25f}, 2.60f},
+    /* Flüstern: nur Hauch, breite Formanten, Zischlaute */
+    {1.00f, 2.2f, 0.60f, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 0.00f, 2.5f, 450.0f, 8500.0f, {0.6f, 0.9f, 0.8f, 0.6f}, 3.20f}};
+#define VDL 1024                                                       /* Doppelung: bis 23 ms */
+static float vox_dl[VDL] EN_POOL;
+typedef struct {
+    int kind, snd;                       /* kind: 0 aus (klingt aus), FX_SCREAM, FX_GROWL, FX_WHISPER; snd: 0..2 (Klang) */
+    uint32_t rng;
+    float ph, f0, fcur, bend, btgt, bspeed, amp, tgt, env, envt, sh, rough, rought, lfo;
+    float fv[4], ft[4], cons, cgap, ccut, r;
+    bq_t f[4], hp, lp, cf;
+    int cnt, step, left, syl, pat, last, ctype, dw;
 } vox_t;
 static vox_t vox;
+static int vox_root = 52;                /* der Akkordgrundton jetzt (MIDI, aus der Akkordanzeige) */
+static inline float vrand(void) { vox.rng = vox.rng * 1664525u + 1013904223u; return (float)(vox.rng >> 8) * (1.0f / 16777216.0f); }
+static inline float vnoise(void) { return vrand() * 2.0f - 1.0f; }
+static void vox_syllable(void);          /* (nach style_tab.h: die Rhythmen) */
 static void vox_vowel(int v, int snap)
 {
     int k;
-    for (k = 0; k < 3; k++) { vox.ft[k] = VOWEL[v][k]; if (snap) vox.fv[k] = vox.ft[k]; }
+    const vxs_t *P = &VXS[vox.snd];
+    for (k = 0; k < 4; k++) { vox.ft[k] = VOWEL[v][k] * P->fmul; if (snap) vox.fv[k] = vox.ft[k]; }
+}
+static void vox_filters(void)
+{
+    int k;
+    const vxs_t *P = &VXS[vox.snd];
+    for (k = 0; k < 4; k++) bq_set(&vox.f[k], BP, vox.fv[k], vox.fv[k] / (VBW[k] * P->bwmul), 0);
 }
 static void vox_start(int kind, float midi)
 {
-    vox.kind = kind; vox.f0 = mtof(midi); vox.tgt = 1.0f; vox.cnt = 0; vox.syl = 0;
-    vox_vowel(kind == FX_GROWL ? V_O : V_A, vox.amp < 0.01f);
-    bq_set(&vox.hp, HP, kind == FX_GROWL ? 80.0f : kind == FX_WHISPER ? 900.0f : 260.0f, 0.7f, 0);
-    bq_set(&vox.lp, LP, kind == FX_GROWL ? 3500.0f : 6500.0f, 0.7f, 0);
+    int snd = kind == FX_GROWL ? 1 : kind == FX_WHISPER ? 2 : 0;
+    const vxs_t *P = &VXS[snd];
+    if (!vox.rng) vox.rng = 0x5EEDu;
+    vox.kind = kind; vox.snd = snd; vox.f0 = mtof(midi); vox.tgt = 1.0f;
+    vox.cnt = 0; vox.syl = 0; vox.left = 0; vox.step = step_abs; vox.pat = (int)(vrand() * 64.0f); vox.env = vox.envt = 0.0f;
+    vox.bend = vox.btgt = 0.0f; vox.fcur = vox.f0;
+    vox_vowel(snd == 1 ? V_O : V_AE, 1);
+    vox_filters();
+    bq_set(&vox.hp, HP, P->hp, 0.7f, 0);
+    bq_set(&vox.lp, LP, P->lp, 0.7f, 0);
+    vox_syllable();                                       /* die erste Silbe sofort */
 }
 static inline float vox_tick(void)
 {
-    if (!vox.kind && vox.amp < 1e-4f) return 0.0f;
-    vox.amp += (vox.tgt - vox.amp) * (vox.tgt > vox.amp ? 0.0015f : 0.0004f);
-    if ((vox.cnt++ & 31) == 0) {                       /* Formanten gleiten, Filter neu */
+    if (!vox.kind && vox.amp < 1e-4f) { vox.r = 0.0f; return 0.0f; }
+    const vxs_t *P = &VXS[vox.snd];
+    vox.amp += (vox.tgt - vox.amp) * (vox.tgt > vox.amp ? 0.003f : 0.0006f);
+    if ((vox.cnt++ & 31) == 0) {                          /* Steuerung (1,4 kHz): Uhr der Phrase, Formanten, Tonhöhe */
         int k;
-        static const float Q[3] = {6.0f, 8.0f, 9.0f};
-        for (k = 0; k < 3; k++) {
-            vox.fv[k] += (vox.ft[k] - vox.fv[k]) * 0.08f;
-            bq_set(&vox.f[k], BP, vox.fv[k] * (vox.kind == FX_GROWL ? 0.8f : 1.05f), Q[k], 0);
-        }
-        vox.jit += (fnoise() - vox.jit) * 0.3f;
+        if (vox.kind && step_abs != vox.step) { vox.step = step_abs; if (--vox.left <= 0) vox_syllable(); }
+        if (!vox.kind) vox.envt = 0.0f;
+        int mv = 0;
+        for (k = 0; k < 4; k++) { float d = vox.ft[k] - vox.fv[k]; if (d > 3.0f || d < -3.0f) { vox.fv[k] += d * 0.12f; mv = 1; } }
+        if (mv) vox_filters();
+        vox.bend += (vox.btgt - vox.bend) * vox.bspeed;
+        if ((vox.cnt & 511) == 1) vox.rought = vrand();       /* Rauheit: neue Stärke etwa 85-mal je Sekunde */
+        vox.rough += (vox.rought - vox.rough) * 0.35f;
+        vox.lfo += 32.0f / SR * 0.7f; if (vox.lfo >= 1.0f) vox.lfo -= 1.0f;
     }
-    float src, f = vox.f0 * (1.0f + 0.025f * vox.jit);
-    vox.ph += f * (1.0f / SR);
-    if (vox.ph >= 2.0f) vox.ph -= 2.0f;
-    float saw = 2.0f * (vox.ph - (float)(int)vox.ph) - 1.0f;
-    float fry = vox.ph < 1.0f ? 1.0f : 0.35f;           /* Subharmonische: jede zweite Periode leiser (Vocal Fry) */
-    if (vox.kind == FX_WHISPER) src = fnoise();
-    else if (vox.kind == FX_GROWL) src = (saw * (0.4f + 0.6f * fry) + fnoise() * 0.5f) * (0.6f + 0.4f * fry);
-    else src = saw * (0.55f + 0.45f * fry) + fnoise() * 0.55f;
-    float y = bq(&vox.f[0], src) + 0.8f * bq(&vox.f[1], src) + 0.5f * bq(&vox.f[2], src);
-    y = ftanh(y * (vox.kind == FX_WHISPER ? 4.0f : 5.0f));
-    if (vox.kind == FX_WHISPER) {                     /* Silben: Rauschen im Achtelrhythmus, Vokal je Silbe neu */
-        float ph8 = ((float)(step_abs & 1) + step_phase) * 0.5f;
-        y *= ph8 < 0.6f ? 1.0f : 0.15f;
-        if (ph8 < 0.01f && (vox.cnt & 1)) vox_vowel((int)(frand() * 4.99f), 0);
+    /* Quelle */
+    vox.ph += vox.fcur * (1.0f / SR);
+    if (vox.ph >= 1.0f) {                                 /* eine neue Glottis-Periode */
+        vox.ph -= 1.0f;
+        vox.fcur = vox.f0 * fm_exp2f(vox.bend * (1.0f / 12.0f)) * (1.0f + P->jit * vnoise());
+        vox.sh = 1.0f - P->shim * vrand();
+        if (vox.last ^= 1) vox.sh *= 1.0f - P->sub;
     }
-    y = bq(&vox.lp, bq(&vox.hp, y));
-    if (vox.kind == FX_WHISPER) y *= 2.5f;
-    return y * vox.amp;
+    float g = 0.0f, open = 0.25f;
+    if (vox.ph < P->oq) { float x = vox.ph * (1.0f / P->oq); g = x * (2.0f - 3.0f * x) * 1.5f * vox.sh; open = 1.0f; }
+    float nz = vnoise();
+    float ag = g < 0.0f ? -g : g;
+    float src = P->voiced * g + nz * (P->asp * open + P->rasp * ag * 1.6f);
+    src *= 1.0f + P->rasp * 0.9f * (vox.rough - 0.5f);
+    if (vox.ctype == C_H) src += nz * vox.cons * 1.5f;
+    float y = P->g[0] * bq(&vox.f[0], src) + P->g[1] * bq(&vox.f[1], src) + P->g[2] * bq(&vox.f[2], src) + P->g[3] * bq(&vox.f[3], src);
+    y = ftanh(y * P->drive);
+    /* Silbe: Hüllkurve, vor einem Plosiv kurz Stille, der Konsonant als Rauschstoß */
+    vox.env += (vox.envt - vox.env) * (vox.envt > vox.env ? 0.004f : 0.0025f);
+    y *= vox.env * (vox.cgap > 0.0f ? 0.0f : 1.0f);
+    if (vox.cgap > 0.0f) vox.cgap -= 1.0f;
+    else if (vox.cons > 1e-3f) {
+        if (vox.ctype != C_H) y += bq(&vox.cf, nz) * vox.cons * 1.4f;
+        vox.cons *= vox.ccut;
+    }
+    y = bq(&vox.lp, bq(&vox.hp, y)) * P->vol * vox.amp;
+    /* Doppelung: rechts dieselbe Stimme 9..13 ms später */
+    vox_dl[vox.dw] = y;
+    {
+        float d = 480.0f + 90.0f * sin_t(vox.lfo), rp = (float)vox.dw - d;
+        if (rp < 0.0f) rp += (float)VDL;
+        int i0 = (int)rp, i1 = (i0 + 1) & (VDL - 1);
+        float fr = rp - (float)i0;
+        vox.r = 0.35f * y + 0.8f * (vox_dl[i0] + (vox_dl[i1] - vox_dl[i0]) * fr);
+    }
+    vox.dw = (vox.dw + 1) & (VDL - 1);
+    return y;
 }
-/* Mönchschor: vier Sägezähne auf dem Akkord durch die Formanten von "o" */
-typedef struct { float ph[4], f[4], amp, tgt, vib; bq_t f1, f2, f3, lp; int on; } choir_t;
+/* Mönchschor: je Akkordton zwei Stimmen (links, rechts), leicht verstimmt und frei schwankend, durch die Formanten eines
+ * dunklen Vokals (o, u, a), der mit den Akkorden langsam wechselt; dazu etwas Atem. Formanten auf der Mitte (F1..F3),
+ * die Seite nur durch F1 (die Breite kommt aus der Verstimmung). */
+typedef struct { float ph[8], inc[8], f[4], dt[8], dv[8], dvt[8], amp, tgt, fv[3], ft[3]; bq_t fm[3], fs; int cnt; float r; } choir_t;
 static choir_t choir;
+static const float CHV[3][3] = {{570, 840, 2410}, {340, 760, 2300}, {650, 1000, 2500}};     /* o, u, dunkles a */
+static void choir_filters(void)
+{
+    static const float Q[3] = {6.5f, 8.0f, 14.0f};
+    int k;
+    for (k = 0; k < 3; k++) bq_set(&choir.fm[k], BP, choir.fv[k], Q[k], 0);
+    bq_set(&choir.fs, BP, choir.fv[0], 4.0f, 0);
+}
+static void choir_vowel(int v) { int k; for (k = 0; k < 3; k++) choir.ft[k] = CHV[v % 3][k]; }
 static inline float choir_tick(void)
 {
     choir.amp += (choir.tgt - choir.amp) * 0.00008f;
-    if (choir.amp < 1e-4f) return 0.0f;
-    choir.vib += 5.1f / SR; if (choir.vib >= 1.0f) choir.vib -= 1.0f;
-    float s = 0.0f, v = 1.0f + 0.004f * sin_t(choir.vib);
+    if (choir.amp < 1e-4f) { choir.r = 0.0f; return 0.0f; }
     int i;
-    for (i = 0; i < 4; i++) {
-        choir.ph[i] += choir.f[i] * v * (1.0f + 0.002f * (float)i) * (1.0f / SR);
-        if (choir.ph[i] >= 1.0f) choir.ph[i] -= 1.0f;
-        s += 2.0f * choir.ph[i] - 1.0f;
+    if ((choir.cnt++ & 63) == 0) {                        /* jede Stimme schwankt für sich, der Vokal gleitet */
+        int k, mv = 0;
+        for (i = 0; i < 8; i++) {
+            if ((choir.cnt & 4095) == 1 + i * 8 || choir.dvt[i] == 0.0f) choir.dvt[i] = 0.004f * vnoise() + 1e-6f;
+            choir.dv[i] += (choir.dvt[i] - choir.dv[i]) * 0.01f;
+            choir.inc[i] = choir.f[i & 3] * (1.0f + choir.dt[i] + choir.dv[i]) * (1.0f / SR);
+        }
+        for (k = 0; k < 3; k++) { float d = choir.ft[k] - choir.fv[k]; if (d > 2.0f || d < -2.0f) { choir.fv[k] += d * 0.02f; mv = 1; } }
+        if (mv) choir_filters();
     }
-    s *= 0.25f;
-    float y = bq(&choir.f1, s) + 0.7f * bq(&choir.f2, s) + 0.25f * bq(&choir.f3, s) + 0.15f * bq(&choir.lp, s);
-    return y * choir.amp;
+    float sl = 0.0f, sr = 0.0f;
+    for (i = 0; i < 4; i++) {
+        choir.ph[i] += choir.inc[i]; if (choir.ph[i] >= 1.0f) choir.ph[i] -= 1.0f;
+        choir.ph[i + 4] += choir.inc[i + 4]; if (choir.ph[i + 4] >= 1.0f) choir.ph[i + 4] -= 1.0f;
+        sl += choir.ph[i]; sr += choir.ph[i + 4];
+    }
+    /* (Summe der Sägezähne 2·ph − 1: der Gleichanteil fällt im Bandpass weg) */
+    float m = (sl + sr) * 0.25f + vnoise() * 0.35f, sd = (sl - sr) * 0.25f;
+    float y = bq(&choir.fm[0], m) + 0.6f * bq(&choir.fm[1], m) + 0.22f * bq(&choir.fm[2], m), z = bq(&choir.fs, sd) * 0.9f;
+    choir.r = (y - z) * choir.amp * 1.7f;
+    return (y + z) * choir.amp * 1.7f;
 }
 
 /* ================================================================== Hall */
@@ -749,6 +835,45 @@ static part_t parts[MAXPARTS];
 static int nparts;
 static int part_start;                   /* der erste 16tel des Teils (die Riffs zählen ab hier) */
 #include "style_tab.h"                   /* Generator v2: die Musikwerte je Stil */
+
+/* Gesang: die nächste Silbe (oder Pause) der Phrase; Rhythmen, Vokale, Konsonanten und Tonhöhen aus style_tab.h */
+static float steps_per_sample(void);
+static int vpick(const uint8_t *w, int n)
+{
+    int i, t = 0;
+    for (i = 0; i < n; i++) t += w[i];
+    float r = vrand() * (float)t;
+    for (i = 0; i < n; i++) { r -= (float)w[i]; if (r < 0.0f) return i; }
+    return n - 1;
+}
+static void vox_syllable(void)
+{
+    static const float CF[C_N] = {0, 0, 6500, 2600, 4200, 4000, 1800}, CQ[C_N] = {1, 1, 2.0f, 1.6f, 0.7f, 1.0f, 1.4f};
+    static const float CL[C_N] = {0, 0.05f, 0.08f, 0.08f, 0.06f, 0.012f, 0.015f};
+    const int sn = vox.snd;
+    const int8_t *R = VOX_RHY[sn][vox.pat % 6];
+    int L = R[vox.syl];
+    if (L == 0) { vox.pat = (int)(vrand() * 6.0f) % 6; vox.syl = 0; R = VOX_RHY[sn][vox.pat]; L = R[0]; }
+    vox.syl++;
+    if (L < 0) { vox.left = -L; vox.envt = 0.0f; return; }   /* Atem */
+    vox.left = L;
+    vox_vowel(vpick(VOX_VW[sn], V_N), vox.env < 0.05f);
+    int c = vpick(VOX_CW[sn], C_N);
+    vox.ctype = c; vox.cgap = 0.0f;
+    if (c) {
+        if (CF[c] > 0.0f) bq_set(&vox.cf, BP, CF[c], CQ[c], 0);
+        vox.cons = 1.0f; vox.ccut = tc(CL[c]);
+        if (c >= C_T && vox.env > 0.05f) vox.cgap = 0.012f * SR;  /* vor t und k: kurz Stille */
+    }
+    vox.env *= 0.4f;                                      /* (zwei Silben hintereinander: hörbar getrennt) */
+    vox.envt = sn == 2 ? 0.6f + 0.4f * vrand() : 1.0f;
+    float p = (float)VOX_PITCH[sn][(int)(vrand() * 4.0f) & 3];
+    vox.bend = p + (float)VOX_SCOOP[sn]; vox.btgt = p; vox.bspeed = 0.03f;
+    if (R[vox.syl] <= 0 && L >= 4) {                      /* die letzte lange Silbe: fällt über ihre ganze Länge */
+        float ticks = (float)L / steps_per_sample() * (1.0f / 32.0f);
+        vox.btgt = p + (float)VOX_FALL[sn]; vox.bspeed = ticks > 1.0f ? 1.6f / ticks : 0.05f;
+    }
+}
 
 /* Akkordfolgen je Stil (Grundtöne relativ zur Tonart; die Terz kommt aus der Skala oder dem Moll-Zwang) */
 static const int8_t PR_RAW[][4] = {{0, 1, 0, 10}, {0, 1, 8, 7}, {0, 8, 1, 0}, {0, 6, 0, 1}, {0, 5, 1, 0},
@@ -2112,12 +2237,22 @@ static void song_end(void)
 static void fx_set(int i, int on);
 static const uint8_t FX_AUTO[] = {FX_FEEDBACK, FX_SLIDE, FX_FILL, FX_CYMWALL, FX_BELL, FX_REVERSE, FX_SCREAM,
                                   FX_GROWL, FX_WHISPER, FX_CHOIR, FX_STORM, FX_STUTTER, FX_TOMS, FX_DIVE};
-static void fx_auto_start(int i)                          /* ein Auto-Effekt: wie von Hand (fx_set), 1 bzw. 2 Takte */
+static int auto_fx_pend = -1;                             /* eine Stimme wartet auf ihren Teil und die Eins */
+static float auto_fx_wait;
+static const vox_place_t *vox_place(int i)
+{
+    unsigned k;
+    for (k = 0; k < sizeof VOX_PLACE / sizeof VOX_PLACE[0]; k++) if (VOX_PLACE[k].fx == i) return &VOX_PLACE[k];
+    return 0;
+}
+static void fx_auto_start(int i)                          /* ein Auto-Effekt: wie von Hand (fx_set), 1 bzw. 2 Takte; Stimmen länger */
 {
     fx_set(i, 1);                                         /* (Stutter-Länge, Reverse, Glocke, Slide, Feedback-Ton) */
     if (!(fx_on & 1u << i)) return;
+    const vox_place_t *vp = vox_place(i);
+    float bars = vp ? (float)vp->bars : i == FX_FILL ? 1.0f : 2.0f;
     auto_fx_i = i;
-    auto_fx_left = (float)par[P_TEMPO] > 0 ? 60.0f / (float)par[P_TEMPO] * 4.0f * (i == FX_FILL ? 1.0f : 2.0f) : 2.0f;
+    auto_fx_left = (float)par[P_TEMPO] > 0 ? 60.0f / tempo_now() * (float)blen_now * 0.25f * bars : 2.0f;
 }
 static void fx_auto(float dt)
 {
@@ -2125,6 +2260,17 @@ static void fx_auto(float dt)
     if (auto_fx_i >= 0) {
         auto_fx_left -= dt;
         if (auto_fx_left <= 0.0f) { fx_set(auto_fx_i, 0); auto_fx_i = -1; }
+        return;
+    }
+    if (auto_fx_pend >= 0) {                              /* eine Stimme wartet auf einen passenden Teil, beginnt auf der Eins */
+        const vox_place_t *vp = vox_place(auto_fx_pend);
+        const part_t *p = cur_part();
+        auto_fx_wait -= dt;
+        if (!playing || a <= 0.0f || auto_fx_wait <= 0.0f || (fx_on & 1u << auto_fx_pend)) auto_fx_pend = -1;
+        else if (step_i == 0 && (vp->types & 1u << p->type) && p->intens >= vp->imin && p->intens <= vp->imax) {
+            int i = auto_fx_pend; auto_fx_pend = -1;
+            if (!((i == FX_SCREAM || i == FX_GROWL || i == FX_WHISPER) && vox.kind)) fx_auto_start(i);
+        }
         return;
     }
     if (a <= 0.0f || !playing) return;
@@ -2135,6 +2281,7 @@ static void fx_auto(float dt)
     if (fx_on & 1u << i) return;
     if (i == FX_SCREAM || i == FX_GROWL || i == FX_WHISPER) { if (vox.kind) return; }
     if (cpu_pct > 80 && (i == FX_SCREAM || i == FX_GROWL || i == FX_CHOIR)) return;
+    if (vox_place(i)) { auto_fx_pend = i; auto_fx_wait = 30.0f; return; }   /* Stimmen nur, wo sie im Song hingehören */
     fx_auto_start(i);
 }
 
@@ -2404,6 +2551,8 @@ static void on_step(void)
             for (k = 0; k < 3; k++) { pad.f[k * 2] = mtof((float)nt[k] - 0.07f); pad.f[k * 2 + 1] = mtof((float)nt[k] + 0.08f); }
             int cn[4] = {nt[0] - 12, nt[0] - 5, nt[0], nt[1]};
             for (k = 0; k < 4; k++) choir.f[k] = mtof((float)cn[k]);
+            vox_root = 52 + r;
+            if (bar_i % 2 == 0 && vrand() < 0.5f) choir_vowel((int)(vrand() * 3.0f));   /* der Chor wechselt den Vokal, langsam */
         }
         wind.tgt = playing ? ((float)par[P_WIND] * 0.01f) * (p->type == PT_INTRO || p->type == PT_OUTRO || lv == 0 ? 1.0f : 0.3f)
                              + ((fx_on & 1u << FX_STORM) ? 1.2f : 0.0f) : 0.0f;
@@ -2572,8 +2721,9 @@ void en_init(void)
     metal_init(&crash, 1.6f, 1.5f, 3500.0f, 0.55f);
     bq_set(&bass.hp, HP, 38.0f, 0.7f, 0);
     bq_set(&pad.lp, LP, 1400.0f, 0.7f, 0);
-    bq_set(&choir.f1, BP, 450.0f, 5.0f, 0); bq_set(&choir.f2, BP, 800.0f, 6.0f, 0); bq_set(&choir.f3, BP, 2830.0f, 8.0f, 0);
-    bq_set(&choir.lp, LP, 900.0f, 0.7f, 0);
+    for (i = 0; i < 8; i++) choir.dt[i] = (i < 4 ? -0.0035f : 0.0035f) * (1.0f + 0.3f * (float)(i & 3));   /* je ±6..12 Cent */
+    choir_vowel(0); for (i = 0; i < 3; i++) choir.fv[i] = choir.ft[i];
+    choir_filters();
     for (i = 0; i < 2; i++) {
         bq_set(&cel_hp[i], HP, 450.0f, 0.8f, 0); bq_set(&cel_lp[i], LP, 2600.0f, 0.9f, 0);
         bq_set(&kv_lp[i], LP, 9000.0f, 0.7f, 0);
@@ -2594,7 +2744,8 @@ static void flush_states(void)
 {
     static bq_t *const BQ[] = {&kick.chp, &kick.hpo, &snare.bp, &snare.hp, &ride.h1, &ride.h2, &hat.h1, &hat.h2, &crash.h1,
                                &crash.h2, &bass.lp, &bass.lp2, &bass.hp, &pad.lp, &wind.bp, &vox.f[0], &vox.f[1], &vox.f[2],
-                               &vox.hp, &vox.lp, &choir.f1, &choir.f2, &choir.f3, &choir.lp, &cel_hp[0], &cel_hp[1],
+                               &vox.f[3], &vox.hp, &vox.lp, &vox.cf, &choir.fm[0], &choir.fm[1], &choir.fm[2], &choir.fs,
+                               &cel_hp[0], &cel_hp[1],
                                &cel_lp[0], &cel_lp[1], &kv_lp[0], &kv_lp[1], &spk_hp[0], &spk_hp[1], &spk_hp2[0],
                                &spk_hp2[1], &spk_lo[0], &spk_lo[1]};
     int k, j;
@@ -2776,12 +2927,12 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
         float cr = metal_tick(&crash) * ((fx_on & 1u << FX_CYMWALL) ? 1.1f : 0.22f), tm = tom_tick() * 0.5f;
         float bs = bass_tick() * blvl * (fx_on & 1u << FX_PUMP ? 1.0f - 0.8f * pump_env : 1.0f);
         float pa = pad_tick() * 0.6f * gg, wi = wind_tick() * 0.7f;
-        float bl = bell_tick() * 0.7f * (bell_lead ? llvl * 3.0f : fxl), vx = vox_tick() * 1.0f * voxl;
-        float ch = choir_tick() * ((fx_on & 1u << FX_CHOIR) ? 2.4f * fxl : 1.1f);
+        float bl = bell_tick() * 0.7f * (bell_lead ? llvl * 3.0f : fxl), vx = vox_tick() * voxl, vxr = vox.r * voxl;
+        float chg = (fx_on & 1u << FX_CHOIR) ? 2.4f * fxl : 1.1f, ch = choir_tick() * chg, chr = choir.r * chg;
         float dr = (kk * 0.55f + sn * 0.42f + rd + ht + tm) * drums_g;
-        bL[i] = dr + cr * 0.6f * drums_g + bs + pa * 0.8f + wi * 0.7f + bl * 0.6f + vx * 0.9f + ch * 0.8f;
-        bR[i] = dr + cr * 0.4f * drums_g + bs + pa * 0.6f + wi * 0.9f + bl * 0.4f + vx * 1.0f + ch * 1.0f;
-        bS[i] = (sn * 0.42f + cr + tm) * 0.5f * drums_g * revs + pa * 0.5f + wi * 0.2f + (bl + vx + ch) * (0.2f + fxrev);
+        bL[i] = dr + cr * 0.6f * drums_g + bs + pa * 0.8f + wi * 0.7f + bl * 0.6f + vx + ch;
+        bR[i] = dr + cr * 0.4f * drums_g + bs + pa * 0.6f + wi * 0.9f + bl * 0.4f + vxr + chr;
+        bS[i] = (sn * 0.42f + cr + tm) * 0.5f * drums_g * revs + pa * 0.5f + wi * 0.2f + (bl + 0.5f * (vx + vxr + ch + chr)) * (0.2f + fxrev);
     }
     gmute[cb] = (uint8_t)((fx_on & 1u << FX_MUTE) != 0);
     cur_i = 0;

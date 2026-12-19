@@ -5,6 +5,7 @@
 #   1. Einzeltests der Engine (tests/unit.c)
 #   2. Rundgang durch alle Seiten und der Logo-Generator, mit Bildern in app/build/host/
 #   3. Hör-Audit (tests/audit.py): Pegel, Stille, Übersteuerung, Klangfarbe, Effekte, Speichern
+#   4. Rechenlast-Wächter (tests/cost.py): Callgrind gegen tests/cost_ref.json, höchstens +10 %
 # Ein Fehler bricht ab.
 #   sh tests/run_tests.sh
 set -e
@@ -28,4 +29,7 @@ done
 echo "== tests/audit.py"
 "$PY" tests/audit.py app/build/audit | tee app/build/audit.txt
 grep -q ", 0 Befunde" app/build/audit.txt || { echo "run_tests.sh: das Hör-Audit hat Befunde"; exit 1; }
+
+echo "== tests/cost.py"
+"$PY" tests/cost.py
 echo "run_tests.sh: alles bestanden"
