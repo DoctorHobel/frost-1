@@ -59,7 +59,8 @@ typedef struct {
     uint8_t pic_after, leds, rsv[14];
 } project_v2_t;
 typedef char v2_np_ok[P_PROG == V2_NP ? 1 : -1];        /* Format 2 endet genau vor der Akkordfolge */
-/* Speicherstand von 0.3-beta / 0.3.1-beta (Format 3): 48 Werte, dieselben wie heute (Format 5) */
+/* Speicherstand von 0.3-beta / 0.3.1-beta (Format 3) und von 0.5-beta / 0.6-beta (Format 5): 48 Werte, bis zur Akkordfolge
+ * dieselben wie heute; Gitarre 2 bekommt den Pegel der Gitarren, Vocals das Rezept des Stils */
 #define V3_NP 48
 typedef struct {
     uint32_t magic, format;
@@ -67,7 +68,7 @@ typedef struct {
     int16_t slot[EN_NSTYLES][V3_NP];
     uint8_t pic_after, leds, rsv[14];
 } project_v3_t;
-typedef char v3_np_ok[P_NPARAMS == V3_NP ? 1 : -1];     /* Format 3 hat dieselben Werte wie Format 5 */
+typedef char v3_np_ok[P_GLVL2 == V3_NP ? 1 : -1];       /* Format 3 und 5 enden genau vor dem Mixer */
 /* Speicherstand von 0.4-beta (Format 4): 49 Werte, der letzte war der Generator-Schalter (fällt weg) */
 #define V4_NP 49
 typedef struct {
@@ -117,10 +118,17 @@ static int project_from_v2(const project_v2_t *o)
     return old_ok();
 }
 
+static void glvl2_from_glvl(void)                       /* (Format 1..5: ein Pegel für beide Gitarren) */
+{
+    int s;
+    proj.par[P_GLVL2] = proj.par[P_GLVL];
+    for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][P_GLVL2] = proj.slot[s][P_GLVL];
+}
 static int project_from_v3(const project_v3_t *o)
 {
-    if (o->magic != PROJ_MAGIC || o->format != 3u) return -1;
+    if (o->magic != PROJ_MAGIC || (o->format != 3u && o->format != 5u)) return -1;
     take_old(o->par, &o->slot[0][0], V3_NP);
+    glvl2_from_glvl();
     proj.pic_after = o->pic_after;
     proj.leds = o->leds;
     return old_ok();
@@ -131,10 +139,11 @@ static int project_from_v4(const project_v4_t *o)
     int p, s;
     if (o->magic != PROJ_MAGIC || o->format != 4u) return -1;
     project_defaults();
-    for (p = 0; p < P_NPARAMS; p++) {                        /* die ersten 48 Werte; der Generator-Schalter fällt weg */
+    for (p = 0; p < V3_NP; p++) {                            /* die ersten 48 Werte; der Generator-Schalter fällt weg */
         proj.par[p] = o->par[p];
         for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][p] = o->slot[s][p];
     }
+    glvl2_from_glvl();
     proj.pic_after = o->pic_after;
     proj.leds = o->leds;
     return old_ok();
@@ -146,7 +155,7 @@ int project_load(void)
     int rc = 0, i, n = plat_store_load(OBJ_PROJ, &buf, sizeof buf);
     if (n == (int)sizeof(project_v1_t) && buf.v1.format == 1u) rc = project_from_v1(&buf.v1);
     else if (n == (int)sizeof(project_v2_t) && buf.v2.format == 2u) rc = project_from_v2(&buf.v2);
-    else if (n == (int)sizeof(project_v3_t) && buf.v3.format == 3u) rc = project_from_v3(&buf.v3);
+    else if (n == (int)sizeof(project_v3_t) && (buf.v3.format == 3u || buf.v3.format == 5u)) rc = project_from_v3(&buf.v3);
     else if (n == (int)sizeof(project_v4_t) && buf.v4.format == 4u) rc = project_from_v4(&buf.v4);
     else {
         proj = buf.now;

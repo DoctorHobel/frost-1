@@ -9,7 +9,7 @@
  * SAVE tippen: speichern, halten: Stil zurück | OCT-/OCT+ Oktave der Tasten und der Lead */
 
 enum { V_SONG, V_ALBUM, V_PIC, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_ROOM, V_SETUP, V_SETUP2,
-       V_GUIDE, V_FX, V_N };
+       V_GUIDE, V_FX, V_MIX, V_MIX2, V_VOX, V_N };
 #define UP_PIC (-1)                      /* Einstellungen der Oberfläche (nicht der Engine) */
 #define UP_LEDS (-2)
 #define UP_SLOT (-3)
@@ -19,24 +19,27 @@ static const int8_t PAGE_PAR[V_N][4] = {
     {P_JOURNEY, UP_SLOT, UP_NONE, UP_NONE},      /* Album */
     {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* Bild */
     {P_GAIN, P_CHAR, P_TREM, P_DOUBLE},          /* Gitarren */
-    {P_GLVL, P_LEAD, P_LLVL, P_LOCT},            /* Gitarren 2 */
+    {UP_NONE, P_LEAD, UP_NONE, P_LOCT},          /* Gitarren 2 (die Pegel: Mixer) */
     {P_KEYS, P_VOICING, P_KRATE, P_OWN},         /* Spielen */
     {P_RECLEN, P_OWN, UP_NONE, UP_NONE},         /* Rekorder */
-    {P_BLVL, P_BDEC, P_BCUT, P_BENV},            /* Bass */
+    {UP_NONE, P_BDEC, P_BCUT, P_BENV},           /* Bass */
     {P_ROOT, P_TUNING, P_MINOR, P_SCALE},        /* Tonart (LFO, zweite Seite; je Stil gemerkt) */
-    {P_DLVL, P_KTUNE, P_KDEC, P_KCLICK},         /* Drums */
+    {UP_NONE, P_KTUNE, P_KDEC, P_KCLICK},        /* Drums */
     {P_SNARE, P_CYM, P_FILLS, P_HUMAN},          /* Drums 2 */
-    {P_REV, P_SIZE, P_ATMO, P_WIND},             /* Raum */
+    {P_REV, P_SIZE, UP_NONE, P_WIND},            /* Raum (Atmo: Mixer) */
     {P_SPEAKER, P_SWITCH, UP_PIC, UP_LEDS},      /* Setup (nur das Gerät) */
     {P_SLEEP, UP_NONE, UP_NONE, UP_NONE},        /* Setup 2 */
     {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* Anleitung */
-    {P_FXLVL, P_FXAUTO, P_VOX, P_FXREV},         /* Effekte */
+    {UP_NONE, P_FXAUTO, UP_NONE, P_FXREV},       /* Effekte */
+    {P_DLVL, P_BLVL, P_GLVL, P_GLVL2},           /* Mixer 1-4 (SEL) */
+    {P_LLVL, P_VOX, P_ATMO, P_FXLVL},            /* Mixer 5-8 (SEL, zweimal) */
+    {P_VMODE, P_VRATE, P_VDENS, P_VTEXT},        /* Vocals (FX, zweimal) */
 };
 static const char *const PAGE_NAME[V_N] = {"SONG", "ALBUM", "MOOD", "GUITARS", "GUITARS 2", "PERFORM", "RIFF RECORDER",
-    "BASS", "KEY", "DRUMS", "DRUMS 2", "ROOM AND ATMO", "SETUP", "SETUP 2", "GUIDE", "EFFECTS"};
+    "BASS", "KEY", "DRUMS", "DRUMS 2", "ROOM", "SETUP", "SETUP 2", "GUIDE", "EFFECTS", "MIXER", "MIXER", "VOCALS"};
 /* SELECT blättert durch diese */
-static const uint8_t PAGE_ORDER[] = {V_SONG, V_ALBUM, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_ROOM,
-                                     V_SETUP, V_SETUP2, V_FX};
+static const uint8_t PAGE_ORDER[] = {V_SONG, V_ALBUM, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_MIX,
+                                     V_MIX2, V_ROOM, V_SETUP, V_SETUP2, V_FX, V_VOX};
 
 static const char *help_of(int p)
 {
@@ -49,9 +52,14 @@ static const char *help_of(int p)
     case P_CHAR: return "Thin and shrieking (left) to full and wide (right).";
     case P_TREM: return "How fast the generator picks.";
     case P_DOUBLE: return "How differently the left and right guitars play.";
-    case P_GLVL: return "Volume of the rhythm guitars.";
+    case P_GLVL: return "Mixer: volume of guitar 1 (left).";
+    case P_GLVL2: return "Mixer: volume of guitar 2 (right).";
+    case P_VMODE: return "Vocals: who sings the verses. Alternate: whisper and growl take turns, part by part.";
+    case P_VRATE: return "How fast the words come. Sync: one sound per 16th of the song.";
+    case P_VDENS: return "How many lines per part. Intro, bridge and outro stay instrumental.";
+    case P_VTEXT: return "The song title as chorus, new lines from its words, or both.";
     case P_LEAD: return "How often the lead guitar plays a melody.";
-    case P_LLVL: return "Volume of the lead guitar.";
+    case P_LLVL: return "Mixer: volume of the lead guitar.";
     case P_LOCT: return "Octave of the lead and the keys. Also OCT- / OCT+.";
     case P_KEYS: return "Hold: guitars pick. Lead: melody. Arranger: song parts. Scale: a key toggles its note.";
     case P_SCALE: return "Scale of the riffs (part of the style). Custom: your own notes (key mode Scale).";
@@ -74,7 +82,7 @@ static const char *help_of(int p)
     case P_HUMAN: return "How human the hit strength varies.";
     case P_REV: return "Reverb on guitars and drums.";
     case P_SIZE: return "Size of the room. Small = rehearsal room, large = cathedral.";
-    case P_ATMO: return "Synth pad in intros, bridges and quiet parts.";
+    case P_ATMO: return "Mixer: synth pad and choir in intros, bridges and quiet parts.";
     case P_WIND: return "Wind in the background.";
     case P_ROOT: return "Key of the riffs (per style).";
     case P_MINOR: return "On: every chord is minor. Off: chords from the scale.";
@@ -82,9 +90,9 @@ static const char *help_of(int p)
     case P_SPEAKER: return "Auto: own sound for the speaker, full on headphones.";
     case P_SLEEP: return "Nightwatch: fades out after this time.";
     case P_JOURNEY: return "After the song: Off = from the top, Stay = new song, Sometimes/Often = also a new key. The style stays.";
-    case P_FXLVL: return "Volume of the effects.";
+    case P_FXLVL: return "Mixer: volume of the effects.";
     case P_FXAUTO: return "How often effects come by themselves.";
-    case P_VOX: return "Volume of scream, growl, whisper.";
+    case P_VOX: return "Mixer: volume of the vocals (whisper, growl).";
     case P_FXREV: return "Reverb on effects and voices.";
     case UP_PIC: return "The mood screen appears when nothing is touched.";
     case P_SWITCH: return "Style, progression, new song: when the change comes.";
@@ -874,6 +882,36 @@ static void draw_page(void)
         cv_text(234 - text_w(&FONT_XS, m), 5, &FONT_XS, m, en_st.rec || en_st.rec_armed ? RGB(240, 90, 80) : C_GRAY);
         break;
     }
+    case V_MIX: case V_MIX2: {                         /* acht Fader mit Pegelanzeige; die Regler steuern die helle Hälfte */
+        static const char *const CH[8] = {"DRUM", "BASS", "GTR 1", "GTR 2", "LEAD", "VOX", "ATMO", "FX"};
+        static const int8_t CP[8] = {P_DLVL, P_BLVL, P_GLVL, P_GLVL2, P_LLVL, P_VOX, P_ATMO, P_FXLVL};
+        int half = ui.view == V_MIX2 ? 4 : 0;
+        const char *m = half ? "SEL: ROOM" : "SEL: 5-8";
+        cv_text(234 - text_w(&FONT_XS, m), 5, &FONT_XS, m, C_GRAY);
+        for (i = 0; i < 8; i++) {
+            int x = 4 + i * 29 + (i >= 4 ? 4 : 0), act = (i >= 4) == (half != 0), v = proj.par[CP[i]];
+            int h = v * 42 / 100, mh = (int)en_st.mix_lvl[i] * 42 / 255;
+            cv_text(x + (26 - text_w(&FONT_T, CH[i])) / 2, 22, &FONT_T, CH[i], act ? C_WHITE : C_DIM);
+            cv_rect(x + 6, 36, 10, 42, C_LINE);
+            cv_rect(x + 6, 78 - h, 10, h, act ? C_HI : C_DIM);
+            cv_rect(x + 18, 78 - mh, 3, mh, act ? C_WHITE : C_GRAY);
+            { char n[6]; t_int(n, v); cv_text(x + (26 - text_w(&FONT_T, n)) / 2, 81, &FONT_T, n, act ? C_HI : C_DIM); }
+        }
+        cv_rect(half ? 124 : 4, 32, 114, 1, C_HI);
+        break;
+    }
+    case V_VOX: {                                      /* die Werte, dazu die Zeile, die gerade gesungen wird */
+        int k;
+        for (k = 0; k < 4; k++) {
+            int p = PAGE_PAR[ui.view][k];
+            par_text(p, proj.par[p], t);
+            cv_text(6, 26 + k * 13, &FONT_XS, par_name(p), C_GRAY);
+            cv_text(90, 26 + k * 13, &FONT_XS, t, C_HI);
+        }
+        cv_text(6, 80, &FONT_XS, proj.par[P_VMODE] && en_st.vox_on && en_st.vox_text[0] ? (const char *)en_st.vox_text : "-",
+                en_st.vox_on ? C_WHITE : C_DIM);
+        break;
+    }
     case V_BASS: {                                     /* die Hüllkurve des Basses */
         int x, dec = proj.par[P_BDEC], bite = proj.par[P_BENV];
         float k = 1.0f;
@@ -985,7 +1023,7 @@ static void draw(void)
 /* ================================================================== Eingabe */
 static void view_set(int v)
 {
-    if (v != V_PIC && v != V_FX && v != V_GUIDE) ui.last_main = v;
+    if (v != V_PIC && v != V_FX && v != V_GUIDE && v != V_VOX) ui.last_main = v;
     if (ui.view == V_PIC && v != V_PIC) lcd_fill(0, 0, 240, 240, C_BLACK);
     if (v == V_PIC && ui.view != V_PIC) { ui.face_t = 0; ui.face_next = 0; ui.pic_from = ui.view; }
     ui.view = v;
@@ -1008,7 +1046,7 @@ static void page_reset(int b)
 {
     static const struct { int8_t btn, v1, v2; const char *name; } PG[] = {
         {B_ENV, V_GTR, V_GTR2, "GUITARS"}, {B_ARP, V_PLAY, V_REC, "PERFORM"}, {B_LFO, V_BASS, V_TONE, "BASS + KEY"},
-        {B_SEQ, V_DRUM, V_DRUM2, "DRUMS"}, {B_SEL, V_ROOM, V_ROOM, "ROOM"}};
+        {B_SEQ, V_DRUM, V_DRUM2, "DRUMS"}, {B_SEL, V_MIX, V_MIX2, "MIXER"}};
     int16_t r[P_NPARAMS];
     char t[28];
     int i, k;
@@ -1145,7 +1183,7 @@ static void input(void)
             case B_ARP: view_set(ui.view == V_PLAY ? V_REC : V_PLAY); ui.page_t = now; ui.page_btn = B_ARP; break;
             case B_LFO: view_set(ui.view == V_BASS ? V_TONE : V_BASS); ui.page_t = now; ui.page_btn = B_LFO; break;
             case B_SEQ: view_set(ui.view == V_DRUM ? V_DRUM2 : V_DRUM); ui.page_t = now; ui.page_btn = B_SEQ; break;
-            case B_SEL: view_set(V_ROOM); ui.page_t = now; ui.page_btn = B_SEL; break;
+            case B_SEL: view_set(ui.view == V_MIX ? V_MIX2 : ui.view == V_MIX2 ? V_ROOM : V_MIX); ui.page_t = now; ui.page_btn = B_SEL; break;
             case B_GLO: view_set(ui.view == V_SETUP ? V_SETUP2 : ui.view == V_SETUP2 ? V_GUIDE : V_SETUP); break;
             case B_OCTDN: case B_OCTUP: {
                 char t[8];
@@ -1179,7 +1217,7 @@ static void input(void)
                 ui.save_t = 0;
             }
             if (k == B_FX) {
-                if (!ui.fx_used) view_set(ui.view == V_FX ? ui.last_main : V_FX);
+                if (!ui.fx_used) view_set(ui.view == V_FX ? V_VOX : ui.view == V_VOX ? ui.last_main : V_FX);   /* FX, VOCALS, zurück */
                 ui.fx_t = 0;
             }
         }
@@ -1239,7 +1277,8 @@ static void input(void)
 static void lights(void)
 {
     uint32_t b = 0, kl = 0, kd = 0, k;
-    static const uint8_t VB[V_N] = {B_HOME, B_HOME, B_HOME, B_ENV, B_ENV, B_ARP, B_ARP, B_LFO, B_LFO, B_SEQ, B_SEQ, B_SEL, B_GLO, B_GLO, B_GLO, B_FX};
+    static const uint8_t VB[V_N] = {B_HOME, B_HOME, B_HOME, B_ENV, B_ENV, B_ARP, B_ARP, B_LFO, B_LFO, B_SEQ, B_SEQ, B_SEL, B_GLO, B_GLO, B_GLO, B_FX,
+                                    B_SEL, B_SEL, B_FX};
     if (!proj.leds) { plat_lights(0, 0, 0, 0, 0); return; }
     b |= 1u << VB[ui.view];
     if (en_st.playing && !(en_st.stopping && (plat_ms() / 250u & 1u))) b |= LED_PLAY_GREEN;   /* blinkt beim Ende */
@@ -1368,7 +1407,7 @@ void ui_frame(void)
     if (en_st.stopping) ui.redraw = 1;
     if (en_st.steps != last_steps || en_st.fx_on != last_fx || en_st.part_i != last_part) {
         last_steps = en_st.steps; last_fx = en_st.fx_on; last_part = en_st.part_i;
-        if (ui.view == V_SONG || ui.view == V_DRUM || ui.view == V_DRUM2 || ui.view == V_FX || ui.view == V_PLAY || ui.view == V_GTR)
+        if (ui.view == V_SONG || ui.view == V_DRUM || ui.view == V_DRUM2 || ui.view == V_FX || ui.view == V_PLAY || ui.view == V_GTR || ui.view == V_MIX || ui.view == V_MIX2 || ui.view == V_VOX)
             ui.redraw = 1;
     }
     if (ui.view == V_PIC) {

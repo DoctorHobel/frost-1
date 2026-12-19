@@ -91,14 +91,28 @@ int app_expect(const char *what, int *got)
         proj = keep;
         *got = ok;
     }
+    else if (!strcmp(what, "migrate_v5")) {              /* ein Speicherstand von 0.6-beta: alles bleibt, Gitarre 2 = Gitarren, Vocals neu */
+        static project_v3_t o;
+        project_t keep = proj;
+        int p, s, ok;
+        o.magic = PROJ_MAGIC; o.format = 5u; o.pic_after = 1; o.leds = 1;
+        { int16_t r[P_NPARAMS]; en_style_recipe(ST_RAW, r); for (p = 0; p < V3_NP; p++) o.par[p] = r[p]; }
+        o.par[P_GLVL] = 41; o.par[P_TEMPO] = 201;
+        for (s = 0; s < EN_NSTYLES; s++) { int16_t r[P_NPARAMS]; en_style_recipe(s, r); for (p = 0; p < V3_NP; p++) o.slot[s][p] = r[p]; }
+        o.slot[ST_ATMO][P_GLVL] = 33;
+        ok = project_from_v3(&o) == 0 && proj.par[P_TEMPO] == 201 && proj.par[P_GLVL] == 41 && proj.par[P_GLVL2] == 41 &&
+             proj.slot[ST_ATMO][P_GLVL2] == 33 && proj.par[P_VMODE] == 1 && proj.slot[ST_NIGHT][P_VMODE] == 0;
+        proj = keep;
+        *got = ok;
+    }
     else if (!strcmp(what, "migrate_v4")) {              /* ein Speicherstand von 0.4-beta: alles bleibt, der Generator-Schalter fällt weg */
         static project_v4_t o;
         project_t keep = proj;
         int p, s, ok;
         o.magic = PROJ_MAGIC; o.format = 4u; o.pic_after = 3; o.leds = 0;
-        { int16_t r[P_NPARAMS]; en_style_recipe(ST_GAZE, r); for (p = 0; p < P_NPARAMS; p++) o.par[p] = r[p]; }
+        { int16_t r[P_NPARAMS]; en_style_recipe(ST_GAZE, r); for (p = 0; p < V3_NP; p++) o.par[p] = r[p]; }
         o.par[P_STYLE] = ST_GAZE; o.par[P_TEMPO] = 162; o.par[P_PROG] = 2; o.par[P_SLEEP] = 2; o.par[V4_NP - 1] = 0;
-        for (s = 0; s < EN_NSTYLES; s++) { int16_t r[P_NPARAMS]; en_style_recipe(s, r); for (p = 0; p < P_NPARAMS; p++) o.slot[s][p] = r[p]; o.slot[s][V4_NP - 1] = 1; }
+        for (s = 0; s < EN_NSTYLES; s++) { int16_t r[P_NPARAMS]; en_style_recipe(s, r); for (p = 0; p < V3_NP; p++) o.slot[s][p] = r[p]; o.slot[s][V4_NP - 1] = 1; }
         o.slot[ST_DSBM][P_TEMPO] = 71; o.slot[ST_NIGHT][P_PROG] = 4;
         ok = project_from_v4(&o) == 0 && proj.par[P_TEMPO] == 162 && proj.par[P_STYLE] == ST_GAZE && proj.par[P_PROG] == 2 &&
              proj.par[P_SLEEP] == 2 && proj.slot[ST_DSBM][P_TEMPO] == 71 && proj.slot[ST_NIGHT][P_PROG] == 4 &&

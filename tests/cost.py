@@ -21,13 +21,16 @@ SK, GP = f"{OUT}/sketch", f"{OUT}/gen_probe"
 STYLE_NM = ["Raw", "Atmo", "DSBM", "Symph", "Gaze", "Dissonant", "War", "Nachtwache"]
 STY = [0, 1, 2, 3, 4, 5, 7]                       # (War ist abgeschaltet)
 NOFX = "t=0 set=39:0"                              # Auto-FX aus: jede Szene spielt immer dasselbe
-SCENES = {f"{STYLE_NM[s]}": (s, [NOFX]) for s in STY}
+NOVOX = "t=0 set=49:0"                             # Vocals aus (P_VMODE): die Szenen wie in 0.6-beta
+SCENES = {f"{STYLE_NM[s]}": (s, [NOFX, NOVOX]) for s in STY}
 SCENES.update({                                    # die Stimmen und der Chor laufen auf Kern 1
-    "Raw + Growl": (0, [NOFX, "t=1 fxon=17"]),
-    "Raw + Whisper": (0, [NOFX, "t=1 fxon=18"]),
-    "Raw + Monk choir": (0, [NOFX, "t=1 fxon=19"]),
-    "Raw + Choir + Growl": (0, [NOFX, "t=1 fxon=19", "t=1 fxon=17"]),
-    "Atmo + Choir + Whisper": (1, [NOFX, "t=1 fxon=19", "t=1 fxon=18"]),
+    "Raw + Growl": (0, [NOFX, NOVOX, "t=1 fxon=17"]),
+    "Raw + Whisper": (0, [NOFX, NOVOX, "t=1 fxon=18"]),
+    "Raw + Monk choir": (0, [NOFX, NOVOX, "t=1 fxon=19"]),
+    "Raw + Choir + Growl": (0, [NOFX, NOVOX, "t=1 fxon=19", "t=1 fxon=17"]),
+    "Atmo + Choir + Whisper": (1, [NOFX, NOVOX, "t=1 fxon=19", "t=1 fxon=18"]),
+    "Raw + Vocals": (0, [NOFX]),                   # die Vocal-Ebene, wie das Gerät startet (Whisper, Sync, normal)
+    "Atmo + Vocals": (1, [NOFX]),
 })
 
 

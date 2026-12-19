@@ -16,7 +16,7 @@ def finding(area, ok, what, detail=""):
     FINDINGS.append({"area": area, "ok": bool(ok), "what": what, "detail": detail})
 
 START = ["jack in", "wait 300", "tap HOME", "wait 500"]                              # Kopfhörer, den Splash wegtippen
-PRELUDE = START + ["tap PLAY", "tap FX", "spin K2 -40", "tap FX", "wait 200"]      # PLAY, Auto-FX aus (vergleichbar)
+PRELUDE = START + ["tap PLAY", "tap FX", "spin K2 -40", "tap FX", "spin K1 -3", "tap FX", "wait 200"]   # PLAY, Auto-FX und Vocals aus (vergleichbar)
 
 def run(name, lines, prelude=True):
     d = os.path.join(OUT, name)
@@ -205,7 +205,8 @@ finding("Stile", not both, "Stile unterscheidbar (Klangfarbe oder Rhythmus deutl
         "zu aehnlich: " + ", ".join(f"{a}/{b}" for a, b in both) if both else "kleinster Rhythmus-Abstand %.2f" % min(rd[a, b] for a in STY for b in STY if b > a))
 
 # ------------------------------------------------------------------ 3 Regler mit hörbarer Wirkung
-NAV = {"HOME": ["tap ENV", "tap HOME"], "ENV": ["tap ENV"], "SEL": ["tap SEL"], "LFO": ["tap LFO"], "SEQ": ["tap SEQ"]}
+NAV = {"HOME": ["tap ENV", "tap HOME"], "ENV": ["tap ENV"], "MIX": ["tap SEL"], "MIX2": ["tap SEL", "tap SEL"],
+       "ROOM": ["tap SEL", "tap SEL", "tap SEL"], "LFO": ["tap LFO"], "SEQ": ["tap SEQ"]}
 def knob_effect(name, page_btn, knob, lo_spin, hi_spin, metric, need):
     res = []
     for tag, sp in (("lo", lo_spin), ("hi", hi_spin)):
@@ -235,11 +236,11 @@ def modline(x, hz):        # Stärke der Hüllkurven-Modulation bei hz (Gitarren
     return float(M[np.abs(fm - hz) < 0.5].max())
 T32 = 190 * 8 / 60          # 32tel bei 190 BPM: die Drums spielen 16tel, die Linie gehört allein dem Tremolo
 knob_effect("Tremolo 8tel vs 32tel", "ENV", "K3", -5, 5, lambda a, b: modline(b, T32) / max(modline(a, T32), 1e-9), 2.0)
-knob_effect("Hall 0 vs 100", "SEL", "K1", -100, 100, lambda a, b: sdist(a, b), 1.0)
+knob_effect("Hall 0 vs 100", "ROOM", "K1", -100, 100, lambda a, b: sdist(a, b), 1.0)
 knob_effect("Bass-Ausklang 20 vs 400 ms", "LFO", "K2", -400, 400, lambda a, b: sdist(a, b), 0.8)
 knob_effect("Kick lang 20 vs 300 ms", "SEQ", "K3", -300, 300, lambda a, b: sdist(a, b), 0.8)
-knob_effect("Drums 0 vs 100", "SEQ", "K1", -100, 100, lambda a, b: db(b) - db(a), 2.5)   # (2,85..3,05 dB je Song)
-knob_effect("Atmo 0 vs 100 (im Song)", "SEL", "K3", -100, 100, lambda a, b: sdist(a, b), 0.5)
+knob_effect("Drums 0 vs 100 (Mixer)", "MIX", "K1", -100, 100, lambda a, b: db(b) - db(a), 2.5)   # (2,85..3,05 dB je Song)
+knob_effect("Atmo 0 vs 100 (Mixer, im Song)", "MIX2", "K3", -100, 100, lambda a, b: sdist(a, b), 0.5)
 
 # ------------------------------------------------------------------ 4 Effekte: einrasten (tippen), 4 s, wieder lösen
 FXLINE = ["wait 6000", "tap EDIT", "PRE", "tap FX", "wav a.wav", "wait 3000", "KEY", "wait 4000", "KEY", "wait 4000"]
@@ -331,7 +332,7 @@ finding("Rekorder", "FAIL" not in log, "REC nimmt 4 Takte auf und behaelt sie na
 d, log = run("rec_empty", ["wait 6000", "tap REC", "wait 8000", "expect own0 0", "shot msg.png"])
 finding("Rekorder", "FAIL" not in log, "REC ohne Tasten: kein leeres Riff gespeichert", "ok" if "FAIL" not in log else log[-160:])
 # Auto-FX hoch: Stimmen und Chor dürfen nie stehen bleiben (auch über Stilwechsel)
-lines = START + ["tap PLAY", "wait 2000", "tap FX", "spin K2 100"]
+lines = START + ["tap FX", "tap FX", "spin K1 -3", "tap FX", "tap PLAY", "wait 2000", "tap FX", "spin K2 100"]   # (Vocals aus)
 for k in range(7):          # sieben Wechsel: zurück bei Raw (die Nachtwache hat ihren eigenen Chor)
     lines += ["wait 22000", "turn PRESET 1 150"]
 lines += ["spin K2 -100", "tap FX", "wait 12000", "expect vox 0", "expect choir 0", "wav a.wav", "wait 4000"]
@@ -359,10 +360,10 @@ d, log = run("prog", START + ["turn ALGO 1", "wait 300", "expect prog 1", "shot 
 finding("Bedienung", "FAIL" not in log, "ALGORITHM waehlt die Akkordfolge (Stopp sofort, Spiel vorgemerkt, rundum Auto .. 8)",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 # Seitentaste halten: nur ihre Seite zurück auf das Rezept (Raw: Gain 70, Drums 70)
-d, log = run("page_reset", ["tap SEQ", "spin K1 -30", "wait 200", "expect dlvl 40", "tap ENV", "spin K1 20", "wait 200", "expect gain 90",
+d, log = run("page_reset", ["tap SEL", "spin K1 -30", "wait 200", "expect dlvl 40", "tap ENV", "spin K1 20", "wait 200", "expect gain 90",
                             "press ENV", "wait 1700", "release ENV", "wait 200", "expect gain 70", "expect dlvl 40", "shot page_reset.png",
-                            "press SEQ", "wait 600", "release SEQ", "wait 200", "expect dlvl 40",
-                            "press SEQ", "wait 1700", "release SEQ", "wait 200", "expect dlvl 70", "expect dirty 1"])
+                            "press SEL", "wait 600", "release SEL", "wait 200", "expect dlvl 40",
+                            "press SEL", "wait 1700", "release SEL", "wait 200", "expect dlvl 70", "expect dirty 1"])
 d2, log2 = run("tone_page", ["tap LFO", "expect view 7", "tap LFO", "expect view 8", "spin K1 3", "wait 200", "expect root 7",
                              "press LFO", "wait 1700", "release LFO", "wait 200", "expect root 4", "expect view 8"])
 log += log2
@@ -551,7 +552,7 @@ finding("Generator", all(same), "Gleicher Seed ergibt bitgleich gleiches Audio (
 # (Rechenlast: tests/cost.py gegen tests/cost_ref.json)
 # Stimmen (Schrei, Growl, Flüstern) solo: sie singen Phrasen mit Atempausen, sind gedoppelt (links und rechts nicht gleich)
 # und setzen beim Drücken sofort ein (die erste Silbe auf dem nächsten 16tel)
-VMUTE = ["t=0 set=39:0"] + [f"t=0 set={p}:0" for p in (13, 15, 17, 21, 31, 32)]
+VMUTE = ["t=0 set=39:0", "t=0 set=49:0"] + [f"t=0 set={p}:0" for p in (13, 48, 15, 17, 21, 31, 32)]   # (48: Gitarre 2)
 for fx, nm in ((17, "Growl"), (18, "Fluestern")):
     f = f"{OUT}/vox_{fx}.wav"
     subprocess.run([SK, "0", "14", f, "666"] + VMUTE + [f"t=1 fxon={fx}"], capture_output=True, check=True)
@@ -573,8 +574,8 @@ finding("Generator", "FAIL" not in log, "Speicherstaende 0.3.1 und 0.4-beta lade
 # ------------------------------------------------------------------ 8 Bildschirme
 shots = ["wait 3000", "shot song.png", "tap HOME", "shot album.png", "tap HOME", "wait 300", "shot pic.png", "tap HOME", "wait 300",
          "tap ENV", "shot gtr.png", "tap ENV", "shot gtr2.png", "tap ARP", "shot play.png", "tap ARP", "shot rec.png", "tap LFO", "shot bass.png", "tap LFO", "shot tone.png",
-         "tap ARP", "turn K1 2", "shot arr.png", "turn K1 -2", "tap SEQ", "shot drum.png", "tap SEQ", "shot drum2.png", "tap SEL", "shot room.png", "tap GLO", "shot setup.png", "tap GLO",
-         "shot setup2.png", "tap GLO", "shot guide.png", "tap FX", "shot fx.png", "tap FX", "press HOME", "turn SELECT 3", "release HOME",
+         "tap ARP", "turn K1 2", "shot arr.png", "turn K1 -2", "tap SEQ", "shot drum.png", "tap SEQ", "shot drum2.png", "tap SEL", "shot mixer.png", "tap SEL", "shot mixer2.png", "tap SEL", "shot room.png", "tap GLO", "shot setup.png", "tap GLO",
+         "shot setup2.png", "tap GLO", "shot guide.png", "tap FX", "shot fx.png", "tap FX", "shot vocals.png", "tap FX", "press HOME", "turn SELECT 3", "release HOME",
          "shot tempo.png", "turn ALGO 1", "shot prog.png", "wait 2000"]
 d, log = run("screens", shots)
 

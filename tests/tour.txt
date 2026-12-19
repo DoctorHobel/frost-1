@@ -50,10 +50,10 @@ wait 300
 shot guide.png
 tap FX
 wait 300
-key 22 down
+key 18 down
 wait 800
 shot fx.png
-key 22 up
+key 18 up
 tapkey 4
 wait 500
 shot fx2.png

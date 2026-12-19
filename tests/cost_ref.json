@@ -67,5 +67,13 @@
  },
  "Songstart Nachtwache": {
   "start": 22123
+ },
+ "Raw + Vocals": {
+  "kern1": 1623.0,
+  "kern2": 1028.0
+ },
+ "Atmo + Vocals": {
+  "kern1": 1498.0,
+  "kern2": 971.0
  }
 }

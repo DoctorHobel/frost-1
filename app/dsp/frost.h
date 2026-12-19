@@ -41,6 +41,9 @@ enum {
     P_SWITCH,                                  /* ein vorgemerkter Wechsel kommt: 0 am Taktende, 1 nach 4 Takten, 2 am Teilende */
     P_CMASK,                                   /* die Custom-Skala: Bit n = Halbton n über dem Grundton (12 Bit, je Stil) */
     P_PROG,                                    /* die Akkordfolge (ALGORITHM): 0 Auto (je Riff gewürfelt), 1..n eine Folge des Stils */
+    P_GLVL2,                                   /* Mixer (seit Format 6): Pegel der Gitarre 2 (rechts); P_GLVL ist Gitarre 1 (links) */
+    P_VMODE, P_VRATE, P_VDENS, P_VTEXT,        /* Vocals: Stimme (Aus, Whisper, Growl, Wechsel), Tempo (Sync, 50, 100, 150 %),
+                                                  Dichte (selten, normal, viel, immer), Text (Titel, Titel + Zeilen, Zeilen) */
     P_NPARAMS
 };
 typedef struct {
@@ -153,6 +156,8 @@ typedef struct {
     uint32_t steps;                            /* 16tel seit dem Start (Tests) */
     float lim_gr;                              /* Limiter jetzt (1 = nichts) */
     uint8_t vox_on, choir_on;                  /* eine Stimme / der Chor klingt (Tests) */
+    char vox_text[32];                         /* die Zeile, die die Vocal-Ebene zuletzt begonnen hat */
+    uint8_t mix_lvl[8];                        /* Mixer: Pegel je Kanal (0..255): Drums, Bass, Gitarre 1, Gitarre 2, Lead, Vocals, Atmo, FX */
     uint8_t blen, meter;                       /* 16tel im Takt, Taktart (0 4/4, 1 3/4, 2 6/8, 3 7/8) */
     uint8_t sw_armed;                          /* ein Wechsel ist vorgemerkt */
     uint8_t key_off;                           /* die Reise hat die Tonart verschoben: Halbtöne über P_ROOT (0 = Grundtonart) */

@@ -77,16 +77,18 @@ static const en_param_t PARAMS[P_NPARAMS] = {
     {"Tempo", 50, 260, 190}, {"Frenzy", 0, 100, 50}, {"KVLT", 0, 100, 80}, {"Chaos", 0, 100, 35},
     {"Scale", 0, EN_NSCALES - 1, 0}, {"Key", 0, 11, 4}, {"Tuning", 0, 3, 0}, {"Force min", 0, 1, 1},
     {"Gain", 0, 100, 70}, {"Character", 0, 100, 25}, {"Tremolo", 0, 3, 1}, {"Doubling", 0, 100, 70},
-    {"Guitars", 0, 100, 75}, {"Lead", 0, 100, 40}, {"Lead level", 0, 100, 60}, {"Lead oct.", -1, 1, 0},
+    {"Guitar 1", 0, 100, 75}, {"Lead", 0, 100, 40}, {"Lead level", 0, 100, 60}, {"Lead oct.", -1, 1, 0},
     {"Bass", 0, 100, 60}, {"Decay", 20, 400, 70}, {"Filter", 0, 100, 25}, {"Bite", 0, 100, 60},
     {"Drums", 0, 100, 70}, {"Kick tune", 35, 80, 54}, {"Kick len", 20, 300, 65}, {"Kick click", 0, 100, 65},
     {"Snare", 0, 100, 50}, {"Cymbals", 0, 100, 50}, {"Fills", 0, 100, 50}, {"Human", 0, 100, 40},
     {"Reverb", 0, 100, 35}, {"Room", 0, 100, 60}, {"Atmo", 0, 100, 40}, {"Wind", 0, 100, 30},
     {"Keys", 0, KEYS_N - 1, 0}, {"Voicing", 0, VO_N - 1, 0}, {"Grid", 0, 3, 1}, {"Own riffs", 0, 100, 50},
     {"Rec bars", 0, 1, 1},
-    {"FX level", 0, 100, 70}, {"Auto-FX", 0, 100, 20}, {"Voices", 0, 100, 70}, {"FX reverb", 0, 100, 50},
+    {"FX level", 0, 100, 70}, {"Auto-FX", 0, 100, 20}, {"Vocals", 0, 100, 70}, {"FX reverb", 0, 100, 50},
     {"Journey", 0, 3, 2}, {"Speaker", 0, 2, 0}, {"Sleep", 0, 3, 0}, {"Switch", 0, 2, 0}, {"Mask", 1, 4095, 0x5AB},
     {"Prog", 0, 8, 0},
+    {"Guitar 2", 0, 100, 75},
+    {"Voice", 0, 3, 1}, {"Tempo", 0, 3, 0}, {"Density", 0, 3, 1}, {"Text", 0, 2, 1},
 };
 const en_param_t *en_param_info(int i) { return &PARAMS[i < 0 ? 0 : i >= P_NPARAMS ? P_NPARAMS - 1 : i]; }
 
@@ -110,6 +112,10 @@ void en_param_text(int i, int v, char *b)
     static const char *const JOURN[4] = {"Off", "Stay", "Sometimes", "Often"};
     static const char *const SPKN[3] = {"Auto", "Off", "On"};
     static const char *const SLEEPN[4] = {"Off", "30 min", "60 min", "90 min"};
+    static const char *const VMODEN[4] = {"Off", "Whisper", "Growl", "Alternate"};
+    static const char *const VRATEN[4] = {"Sync", "50%", "100%", "150%"};
+    static const char *const VDENSN[4] = {"Sparse", "Normal", "Dense", "Always"};
+    static const char *const VTEXTN[3] = {"Title", "Title+lines", "Lines"};
     switch (i) {
     case P_STYLE: s_cpy(b, EN_STYLE_NAME[v % EN_NSTYLES], 12); break;
     case P_TEMPO: s_int(b, v, " BPM"); break;
@@ -128,6 +134,10 @@ void en_param_text(int i, int v, char *b)
     case P_PROG: if (v <= 0) s_cpy(b, "Auto", 12); else { b[0] = 'F'; b[1] = 'o'; b[2] = 'l'; b[3] = 'g'; b[4] = 'e'; b[5] = ' '; b[6] = (char)('0' + v % 10); b[7] = 0; } break;
     case P_SPEAKER: s_cpy(b, SPKN[v % 3], 12); break;
     case P_SLEEP: s_cpy(b, SLEEPN[v & 3], 12); break;
+    case P_VMODE: s_cpy(b, VMODEN[v & 3], 12); break;
+    case P_VRATE: s_cpy(b, VRATEN[v & 3], 12); break;
+    case P_VDENS: s_cpy(b, VDENSN[v & 3], 12); break;
+    case P_VTEXT: s_cpy(b, VTEXTN[v % 3], 12); break;
     case P_SWITCH: s_cpy(b, v == 2 ? "Part end" : v == 1 ? "4 bars" : "Bar end", 12); break;
     default: s_int(b, v, ""); break;
     }
@@ -165,8 +175,10 @@ void en_style_recipe(int st, int16_t *p)
         p[P_BLVL] = 90; p[P_BCUT] = 60; break;
     case ST_NIGHT:
         p[P_TEMPO] = 66; p[P_KVLT] = 30; p[P_SCALE] = 5; p[P_MINOR] = 0; p[P_ROOT] = 9; p[P_RAGE] = 0; p[P_LEAD] = 50; p[P_REV] = 85;
-        p[P_SIZE] = 95; p[P_ATMO] = 100; p[P_WIND] = 60; p[P_GLVL] = 70; p[P_GAIN] = 35; p[P_DLVL] = 0; p[P_TREM] = 0; break;
+        p[P_SIZE] = 95; p[P_ATMO] = 100; p[P_WIND] = 60; p[P_GLVL] = 70; p[P_GAIN] = 35; p[P_DLVL] = 0; p[P_TREM] = 0;
+        p[P_VMODE] = 0; break;                            /* (Nightwatch bleibt instrumental) */
     }
+    p[P_GLVL2] = p[P_GLVL];                               /* Mixer: beide Gitarren gleich laut */
     p[P_CMASK] = (int16_t)SCALE_MASK[p[P_SCALE] % SC_CUSTOM];   /* Custom beginnt als die Skala des Stils */
 }
 
@@ -857,6 +869,10 @@ static int part_start;                   /* der erste 16tel des Teils (die Riffs
 /* Gesang: die nächste Silbe (oder Pause) der Phrase; Rhythmen, Vokale, Konsonanten und Tonhöhen aus style_tab.h */
 static float steps_per_sample(void);
 static void vox_speak_start(void);
+static int vox_layer;                     /* (am Blockanfang aus P_VMODE; 0 im Stopp) */
+static int vox_layer_slot(void);
+static int vox_layer_rest(void);
+static float tempo_now(void);
 static int vpick(const uint8_t *w, int n)
 {
     int i, t = 0;
@@ -871,9 +887,14 @@ static void vox_syllable(void)
     static const float CL[C_N] = {0, 0.05f, 0.08f, 0.08f, 0.06f, 0.012f, 0.015f};
     const int sn = vox.snd;
     if (sn == 2) { vox_speak_start(); return; }          /* das Flüstern spricht Wörter */
+    if (vox_layer && vox.syl == 0 && !vox_layer_slot()) { vox.envt = 0.0f; vox.left = vox_layer_rest(); return; }
     const int8_t *R = VOX_RHY[sn][vox.pat % 6];
     int L = R[vox.syl];
-    if (L == 0) { vox.pat = (int)(vrand() * 6.0f) % 6; vox.syl = 0; R = VOX_RHY[sn][vox.pat]; L = R[0]; }
+    if (L == 0) {
+        vox.pat = (int)(vrand() * 6.0f) % 6; vox.syl = 0;
+        if (vox_layer) { vox.envt = 0.0f; vox.left = vox_layer_rest(); return; }   /* (Vocal-Ebene: bis zum nächsten Platz) */
+        R = VOX_RHY[sn][vox.pat]; L = R[0];
+    }
     vox.syl++;
     if (L < 0) { vox.left = -L; vox.envt = 0.0f; return; }   /* Atem */
     vox.left = L;
@@ -1874,11 +1895,17 @@ static void vsp_quiet(int ticks)                          /* Pegel auf null, For
     for (k = 0; k < 9; k++) o[k] = k < 6 ? vox.sc[k] : 0.0f;
     vsp_to(o, ticks);
 }
-/* Vocal-Ebene (Demo, 19.12.): Whisper singt in den Hauptteilen (A, B, C, Höhepunkt) wie ein Sänger. Jede Zeile beginnt
- * auf der Eins eines geraden Takts (alle 2 Takte); Intro, Bridge und Outro bleiben instrumental. Die Zeilen sind
- * Titelzeilen: der Songtitel (als Kehrvers) oder neue Zeilen aus denselben Wörtern. */
-static int vox_layer;
-void en_vocals(int on) { vox_layer = on; }
+/* Vocal-Ebene (Seite VOCALS): eine Stimme singt in den Hauptteilen (A, B, C, Höhepunkt) wie ein Sänger. Jede Zeile
+ * beginnt auf der Eins eines geraden Takts (Plätze zu 2 Takten); Intro, Bridge und Outro bleiben instrumental.
+ * P_VMODE: Aus, Whisper (spricht Zeilen), Growl (Silben), Wechsel (je Teil). P_VDENS: welche Plätze singen.
+ * P_VRATE: Sprechtempo (Sync: ein Laut je 16tel des Songs, bei langsamen Songs je 32tel; sonst 50/100/150 % von 95 ms).
+ * P_VTEXT: nur der Titel, Titel und neue Zeilen aus seinen Wörtern, nur neue Zeilen. */
+void en_vocals(int on) { en_set(P_VMODE, on ? 1 : 0); }
+static int vox_layer_voice(void)          /* die Stimme der Vocal-Ebene jetzt: FX_WHISPER oder FX_GROWL */
+{
+    int m = par[P_VMODE];
+    return m == 2 || (m == 3 && (part_i & 1)) ? FX_GROWL : FX_WHISPER;
+}
 static void vox_line(char *b, int n)
 {
     #define VR(a) a[(int)(vrand() * (float)(sizeof a / sizeof a[0])) % (int)(sizeof a / sizeof a[0])]
@@ -1902,10 +1929,25 @@ static int vox_layer_part(void)
     const part_t *p = cur_part();
     return p->type == PT_A || p->type == PT_B || p->type == PT_C || p->type == PT_CLIMAX;
 }
-static int vox_layer_slot(void)                           /* singt der Sänger in diesem 2-Takt-Platz? Die ersten 2 Takte des Teils
-                                                             und jeder vierte Platz bleiben frei (Atem) */
+static int vox_layer_slot(void)                           /* singt der Sänger in diesem 2-Takt-Platz? (P_VDENS) */
 {
-    return vox_layer_part() && bar_i >= 2 && (bar_i / 2) % 4 != 3;
+    int k = bar_i / 2;
+    if (!vox_layer_part()) return 0;
+    switch (par[P_VDENS]) {
+    case 0: return bar_i >= 2 && k % 4 == 1;              /* selten: eine Zeile je 8 Takte */
+    case 1: return bar_i >= 2 && k % 4 != 3;              /* normal: die ersten 2 Takte frei, jeder vierte Platz Atem */
+    case 2: return bar_i >= 2;                            /* viel: nur die ersten 2 Takte frei */
+    default: return 1;                                    /* immer */
+    }
+}
+static float vox_slot_ms(void)                            /* Dauer eines Lauts (ms) nach P_VRATE */
+{
+    switch (par[P_VRATE]) {
+    case 1: return 190.0f;
+    case 2: return 95.0f;
+    case 3: return 63.0f;
+    default: { float s16 = 15000.0f / tempo_now(); return s16 > 130.0f ? s16 * 0.5f : s16; }
+    }
 }
 static int vox_layer_rest(void)                           /* 16tel bis zur Eins des nächsten geraden Takts */
 {
@@ -1918,7 +1960,7 @@ static void vox_speak_start(void)
     char t[64];
     int n = 0, i = 0, nw = 0, w0[8], wl[8];
     if (vox_layer && !vox_layer_slot()) { vox.speak = 0; vox.envt = 0.0f; vox.left = vox_layer_rest(); return; }
-    if (vox_layer && vrand() < 0.65f) vox_line(t, (int)sizeof t);
+    if (vox_layer && (par[P_VTEXT] == 2 || (par[P_VTEXT] == 1 && vrand() < 0.65f))) vox_line(t, (int)sizeof t);
     else en_title(seed_now, par[P_STYLE], t, (int)sizeof t);
     while (t[i] && nw < 8) {
         while (t[i] == ' ') i++;
@@ -1935,6 +1977,7 @@ static void vox_speak_start(void)
     }
     if (!n) { n = vseq_add(n, (int)(vrand() * VW_N) % VW_N); n = vseq_add(n, (int)(vrand() * VW_N) % VW_N); }
     vox.seq[n] = 0xFF;
+    { int k = 0; while (t[k] && k < 31) { en_st.vox_text[k] = t[k]; k++; } en_st.vox_text[k] = 0; }
     if (!vox.speak) {                                     /* aus der Stille: die Formanten stehen schon auf dem ersten Laut */
         float o[9];
         int k;
@@ -1965,7 +2008,8 @@ static void vox_speak_tick(void)
     vox.si++;
     if (c == 0xFE) { vsp_quiet(VT(20)); vox.sleft = VT(60); return; }
     int code = c & 0x7F, st = (c & VS) != 0;
-    float slot = 95.0f * (st ? 1.6f : 1.0f) * (vox.seq[vox.si] == 0xFF ? 1.4f : 1.0f);
+    int sync = vox_layer && par[P_VRATE] == 0;           /* (Sync: betont und Zeilenende zwei Raster lang) */
+    float slot = (vox_layer ? vox_slot_ms() : 95.0f) * (st ? (sync ? 2.0f : 1.6f) : 1.0f) * (vox.seq[vox.si] == 0xFF ? (sync ? 2.0f : 1.4f) : 1.0f);
     const vph_t *v = &VPH[code];
     float o[9];
     vox.sleft = VT(slot); vox.s2at = 0;
@@ -3011,13 +3055,19 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     if (vox.kind && !(fx_on & 1u << vox.kind)) { vox.kind = 0; vox.tgt = 0.0f; }   /* nie ohne ihren Effekt */
     if (!(fx_on & 1u << FX_CHOIR)) choir.tgt = playing ? choir_auto : 0.0f;   /* ohne Effekt nur der Chor des Stils */
     fx_auto(dt);
-    if (vox_layer && playing) {                           /* Vocal-Ebene: in den Hauptteilen an (auf der Eins), sonst nach der Zeile aus */
-        int want = vox_layer_part();
-        if (want && !(fx_on & 1u << FX_WHISPER) && step_i == 0 && bar_i % 2 == 0 && vox_layer_slot()) fx_set(FX_WHISPER, 1);
-        else if (!want && (fx_on & 1u << FX_WHISPER) && !vox.speak) fx_set(FX_WHISPER, 0);
+    {                                                     /* Vocal-Ebene: in den Hauptteilen an (auf der Eins), sonst nach der Zeile aus */
+        int was = vox_layer;
+        vox_layer = par[P_VMODE] != 0 && playing;
+        if (vox_layer) {
+            int v = vox_layer_voice(), o = v == FX_WHISPER ? FX_GROWL : FX_WHISPER, want = vox_layer_part();
+            if ((fx_on & 1u << o) && !vox.speak && step_i == 0) fx_set(o, 0);          /* (Wechsel: die andere Stimme hört auf) */
+            if (want && !(fx_on & 1u << v) && !(fx_on & 1u << o) && step_i == 0 && bar_i % 2 == 0 && vox_layer_slot()) fx_set(v, 1);
+            else if (!want && (fx_on & 1u << v) && !vox.speak) fx_set(v, 0);
+        } else if (was) { fx_set(FX_WHISPER, 0); fx_set(FX_GROWL, 0); }
     }
     /* Pegel */
-    float glvl = (float)par[P_GLVL] * 0.01f * 0.42f, llvl = (float)par[P_LLVL] * 0.01f * 0.30f;
+    float glvl = (float)par[P_GLVL] * 0.01f * 0.42f, glvl2 = (float)par[P_GLVL2] * 0.01f * 0.42f, llvl = (float)par[P_LLVL] * 0.01f * 0.30f;
+    float mp[8] = {0, 0, 0, 0, 0, 0, 0, 0};             /* Mixer: Spitzen je Kanal in diesem Block */
     float blvl = (float)par[P_BLVL] * 0.01f * 0.6f, dlvl = (float)par[P_DLVL] * 0.01f * 2.3f;
     float kv = (float)par[P_KVLT] * 0.01f;
     float drums_g = dlvl * (1.0f - 0.35f * kv);
@@ -3093,6 +3143,14 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
         float bl = bell_tick() * 0.7f * (bell_lead ? llvl * 3.0f : fxl), vx = vox_tick() * voxl, vxr = vox.r * voxl;
         float chg = (fx_on & 1u << FX_CHOIR) ? 2.4f * fxl : 1.1f, ch = choir_tick() * chg, chr = choir.r * chg;
         float dr = (kk * 0.55f + sn * 0.42f + rd + ht + tm) * drums_g;
+        if ((i & 7) == 0) {                               /* (Pegelanzeige: jedes 8. Sample genügt) */
+            float a;
+            a = fm_fabsf(dr + cr * 0.5f * drums_g); if (a > mp[0]) mp[0] = a;
+            a = fm_fabsf(bs); if (a > mp[1]) mp[1] = a;
+            a = fm_fabsf(vx); if (a > mp[5]) mp[5] = a;
+            a = fm_fabsf(pa + wi + ch); if (a > mp[6]) mp[6] = a;
+            a = fm_fabsf(bl); if (a > mp[7]) mp[7] = a;
+        }
         bL[i] = dr + cr * 0.6f * drums_g + bs + pa * 0.8f + wi * 0.7f + bl * 0.6f + vx + ch;
         bR[i] = dr + cr * 0.4f * drums_g + bs + pa * 0.6f + wi * 0.9f + bl * 0.4f + vxr + chr;
         bS[i] = (sn * 0.42f + cr + tm) * 0.5f * drums_g * revs + pa * 0.5f + wi * 0.2f + (bl + 0.5f * (vx + vxr + ch + chr)) * (0.2f + fxrev);
@@ -3111,8 +3169,14 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     for (i = 0; i < n; i++) {
         float gg = qG[i], gL = gbuf[0][i] * gg, gR = gbuf[1][i] * gg, gD = gbuf[2][i];
         float L = qL[i] + gL * glvl + gD * llvl * 0.8f;
-        float R = qR[i] + gR * glvl + gD * llvl * 1.0f;
-        float send = qS[i] + (gL + gR) * glvl * 0.5f * frz + gD * llvl * 0.9f * (0.3f + revs);
+        float R = qR[i] + gR * glvl2 + gD * llvl * 1.0f;
+        float send = qS[i] + (gL * glvl + gR * glvl2) * 0.5f * frz + gD * llvl * 0.9f * (0.3f + revs);
+        if ((i & 7) == 0) {
+            float a;
+            a = fm_fabsf(gL * glvl); if (a > mp[2]) mp[2] = a;
+            a = fm_fabsf(gR * glvl2); if (a > mp[3]) mp[3] = a;
+            a = fm_fabsf(gD * llvl); if (a > mp[4]) mp[4] = a;
+        }
         float rl, rr;
         float rin = send * rev_norm;
         if (rev_sleep && fm_fabsf(rin) > 1e-6f) rev_sleep = 0;
@@ -3191,6 +3255,15 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
         en_st.kick_glow = kick.amp; en_st.snare_glow = snare.na; en_st.crash_glow = crash.env;
         en_st.gtr_glow = gtr[0].env; en_st.lim_gr = lim_g;
         en_st.vox_on = (uint8_t)(vox.amp > 0.003f); en_st.choir_on = (uint8_t)(choir.amp > 0.003f);
+        {                                                 /* Mixer: Pegel je Kanal, schnell rauf, langsam runter */
+            static float ml[8];
+            int k;
+            for (k = 0; k < 8; k++) {
+                float v = fm_sqrtf(mp[k] * (1.0f / 1.2f));
+                ml[k] = v > ml[k] ? v : ml[k] * 0.93f;
+                en_st.mix_lvl[k] = (uint8_t)(ml[k] > 1.0f ? 255 : (int)(ml[k] * 255.0f));
+            }
+        }
         (void)p;
     }
 }
