@@ -598,30 +598,36 @@ static const float VBW[4] = {90, 110, 160, 250};                       /* Bandbr
 enum { C_NONE, C_H, C_S, C_SCH, C_F, C_T, C_K, C_N };                  /* Konsonant am Silbenanfang */
 /* der Klang je Stimme (0 Schrei, 1 Growl, 2 Flüstern) */
 typedef struct {
-    float fmul, bwmul, oq, voiced, jit, shim, sub, asp, rasp, drive, hp, lp, g[4], vol;
+    float fmul, bwmul, oq, voiced, jit, shim, sub, asp, rasp, drive, hp, lp, g[4], vol, pdec;   /* pdec: Rauschstoß je Periode (s) */
 } vxs_t;
 static const vxs_t VXS[3] = {
-    /* Schrei: hoch, gepresst (kurze offene Phase), viel Rauschen im Puls, F3/F4 stark (Kreischen um 2,5..4 kHz) */
-    {1.14f, 2.0f, 0.40f, 0.35f, 0.08f, 0.45f, 0.40f, 0.35f, 1.40f, 4.0f, 320.0f, 7500.0f, {0.7f, 0.9f, 1.0f, 0.85f}, 1.70f},
-    /* Growl: tief, Strohbass (jede zweite Periode schwach), Taschenfalten-Rauschen, dunkel */
-    {0.80f, 1.5f, 0.55f, 0.65f, 0.09f, 0.45f, 0.70f, 0.35f, 0.70f, 6.0f, 70.0f, 3200.0f, {1.0f, 0.8f, 0.45f, 0.25f}, 2.60f},
-    /* Flüstern: nur Hauch, breite Formanten, Zischlaute */
-    {1.00f, 2.2f, 0.60f, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 0.00f, 2.5f, 450.0f, 8500.0f, {0.6f, 0.9f, 0.8f, 0.6f}, 3.20f}};
+    /* Schrei (Taschenfalten, Strohbass): mittlere, chaotische Tonhöhe, je Periode ein Rauschstoß, offener Vokal, die
+     * Energie bei 2,5..4 kHz; der Ton selbst tritt zurück */
+    {1.18f, 2.2f, 0.40f, 0.30f, 0.10f, 0.50f, 0.50f, 0.30f, 1.60f, 6.0f, 300.0f, 7500.0f, {0.6f, 0.8f, 1.1f, 1.0f}, 1.40f, 0.0025f},
+    /* Growl: tief, jede zweite Periode schwach (hörbar halb so hoch), gurgelnde Rauschstöße, dunkle Vokale, Brustraum */
+    {0.78f, 1.6f, 0.50f, 0.45f, 0.15f, 0.60f, 0.70f, 0.25f, 1.40f, 7.0f, 60.0f, 2800.0f, {1.2f, 0.8f, 0.4f, 0.2f}, 2.90f, 0.004f},
+    /* Flüstern: nur Hauch, breite Formanten; spricht die Wörter des Songtitels */
+    {1.00f, 2.2f, 0.60f, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 0.00f, 2.5f, 450.0f, 8500.0f, {0.6f, 0.9f, 0.8f, 0.6f}, 5.20f, 0.001f}};
 #define VDL 1024                                                       /* Doppelung: bis 23 ms */
 static float vox_dl[VDL] EN_POOL;
 typedef struct {
     int kind, snd;                       /* kind: 0 aus (klingt aus), FX_SCREAM, FX_GROWL, FX_WHISPER; snd: 0..2 (Klang) */
     uint32_t rng;
-    float ph, f0, fcur, bend, btgt, bspeed, amp, tgt, env, envt, sh, rough, rought, lfo;
+    float ph, f0, fcur, bend, btgt, bspeed, amp, tgt, env, envt, sh, rough, rought, lfo, pe, pdk;
     float fv[4], ft[4], cons, cgap, ccut, r;
     bq_t f[4], hp, lp, cf;
     int cnt, step, left, syl, pat, last, ctype, dw;
+    /* Sprechen (Flüstern): Lautfolge, Laut jetzt, Ticks (je 32 Samples) bis zum nächsten Schritt */
+    uint8_t seq[64];
+    int speak, si, sleft, str, s2at, s2code, s2glide, s2tr;
+    float sc[9], sinc[9];               /* F1..F3, Bandbreiten, Pegel A1..A3 jetzt und je Tick */
 } vox_t;
 static vox_t vox;
 static int vox_root = 52;                /* der Akkordgrundton jetzt (MIDI, aus der Akkordanzeige) */
 static inline float vrand(void) { vox.rng = vox.rng * 1664525u + 1013904223u; return (float)(vox.rng >> 8) * (1.0f / 16777216.0f); }
 static inline float vnoise(void) { return vrand() * 2.0f - 1.0f; }
 static void vox_syllable(void);          /* (nach style_tab.h: die Rhythmen) */
+static void vox_speak_tick(void);        /* (das Flüstern spricht: nach den Titelwörtern) */
 static void vox_vowel(int v, int snap)
 {
     int k;
@@ -646,6 +652,7 @@ static void vox_start(int kind, float midi)
     vox_filters();
     bq_set(&vox.hp, HP, P->hp, 0.7f, 0);
     bq_set(&vox.lp, LP, P->lp, 0.7f, 0);
+    vox.pdk = tc(P->pdec);
     vox_syllable();                                       /* die erste Silbe sofort */
 }
 static inline float vox_tick(void)
@@ -655,11 +662,12 @@ static inline float vox_tick(void)
     vox.amp += (vox.tgt - vox.amp) * (vox.tgt > vox.amp ? 0.003f : 0.0006f);
     if ((vox.cnt++ & 31) == 0) {                          /* Steuerung (1,4 kHz): Uhr der Phrase, Formanten, Tonhöhe */
         int k;
-        if (vox.kind && step_abs != vox.step) { vox.step = step_abs; if (--vox.left <= 0) vox_syllable(); }
-        if (!vox.kind) vox.envt = 0.0f;
+        if (vox.kind && step_abs != vox.step) { vox.step = step_abs; if (!vox.speak && --vox.left <= 0) vox_syllable(); }
+        if (!vox.kind) { vox.envt = 0.0f; vox.speak = 0; }
+        if (vox.speak) vox_speak_tick();
         int mv = 0;
         for (k = 0; k < 4; k++) { float d = vox.ft[k] - vox.fv[k]; if (d > 3.0f || d < -3.0f) { vox.fv[k] += d * 0.12f; mv = 1; } }
-        if (mv) vox_filters();
+        if (mv && !vox.speak) vox_filters();
         vox.bend += (vox.btgt - vox.bend) * vox.bspeed;
         if ((vox.cnt & 511) == 1) vox.rought = vrand();       /* Rauheit: neue Stärke etwa 85-mal je Sekunde */
         vox.rough += (vox.rought - vox.rough) * 0.35f;
@@ -672,21 +680,23 @@ static inline float vox_tick(void)
         vox.fcur = vox.f0 * fm_exp2f(vox.bend * (1.0f / 12.0f)) * (1.0f + P->jit * vnoise());
         vox.sh = 1.0f - P->shim * vrand();
         if (vox.last ^= 1) vox.sh *= 1.0f - P->sub;
+        vox.pe = vox.sh;                                  /* der Rauschstoß dieser Periode */
     }
+    vox.pe *= vox.pdk;
     float g = 0.0f, open = 0.25f;
     if (vox.ph < P->oq) { float x = vox.ph * (1.0f / P->oq); g = x * (2.0f - 3.0f * x) * 1.5f * vox.sh; open = 1.0f; }
     float nz = vnoise();
-    float ag = g < 0.0f ? -g : g;
-    float src = P->voiced * g + nz * (P->asp * open + P->rasp * ag * 1.6f);
+    float src = P->voiced * g + nz * (P->asp * open + P->rasp * vox.pe);
     src *= 1.0f + P->rasp * 0.9f * (vox.rough - 0.5f);
     if (vox.ctype == C_H) src += nz * vox.cons * 1.5f;
-    float y = P->g[0] * bq(&vox.f[0], src) + P->g[1] * bq(&vox.f[1], src) + P->g[2] * bq(&vox.f[2], src) + P->g[3] * bq(&vox.f[3], src);
+    float y = vox.speak ? vox.sc[6] * bq(&vox.f[0], src) + vox.sc[7] * bq(&vox.f[1], src) + vox.sc[8] * bq(&vox.f[2], src)
+                        : P->g[0] * bq(&vox.f[0], src) + P->g[1] * bq(&vox.f[1], src) + P->g[2] * bq(&vox.f[2], src) + P->g[3] * bq(&vox.f[3], src);
     y = ftanh(y * P->drive);
     /* Silbe: Hüllkurve, vor einem Plosiv kurz Stille, der Konsonant als Rauschstoß */
     vox.env += (vox.envt - vox.env) * (vox.envt > vox.env ? 0.004f : 0.0025f);
     y *= vox.env * (vox.cgap > 0.0f ? 0.0f : 1.0f);
     if (vox.cgap > 0.0f) vox.cgap -= 1.0f;
-    else if (vox.cons > 1e-3f) {
+    else if (vox.cons > 1e-3f && !vox.speak) {
         if (vox.ctype != C_H) y += bq(&vox.cf, nz) * vox.cons * 1.4f;
         vox.cons *= vox.ccut;
     }
@@ -835,9 +845,11 @@ static part_t parts[MAXPARTS];
 static int nparts;
 static int part_start;                   /* der erste 16tel des Teils (die Riffs zählen ab hier) */
 #include "style_tab.h"                   /* Generator v2: die Musikwerte je Stil */
+#include "vox_speech.h"                  /* das Flüstern spricht: Laute nach Klatt (aus klattsch, MIT) */
 
 /* Gesang: die nächste Silbe (oder Pause) der Phrase; Rhythmen, Vokale, Konsonanten und Tonhöhen aus style_tab.h */
 static float steps_per_sample(void);
+static void vox_speak_start(void);
 static int vpick(const uint8_t *w, int n)
 {
     int i, t = 0;
@@ -851,6 +863,7 @@ static void vox_syllable(void)
     static const float CF[C_N] = {0, 0, 6500, 2600, 4200, 4000, 1800}, CQ[C_N] = {1, 1, 2.0f, 1.6f, 0.7f, 1.0f, 1.4f};
     static const float CL[C_N] = {0, 0.05f, 0.08f, 0.08f, 0.06f, 0.012f, 0.015f};
     const int sn = vox.snd;
+    if (sn == 2) { vox_speak_start(); return; }          /* das Flüstern spricht Wörter */
     const int8_t *R = VOX_RHY[sn][vox.pat % 6];
     int L = R[vox.syl];
     if (L == 0) { vox.pat = (int)(vrand() * 6.0f) % 6; vox.syl = 0; R = VOX_RHY[sn][vox.pat]; L = R[0]; }
@@ -1798,6 +1811,130 @@ static int playing, bann, part_req = -1, next_req;
 static int stop_pending;                 /* STOP: der Takt wird zu Ende gespielt, auf der Eins der Schluss */
 static int headphones = 0;                /* bis die Buchse gelesen ist: Lautsprecher (der leise, sichere Weg) */
 static float play_fade = 1.0f;
+
+/* ================================================================== Flüstern: Sprechen
+ * Das Flüstern spricht den Titel des Songs (oder ein Wort daraus, oder zwei Wörter aus der Titelliste), Laut für Laut
+ * nach den Zeitregeln von klattsch: ein Laut 95 ms, betont das 1,6-Fache, der letzte das 1,4-Fache; ein Plosiv ist
+ * Stille und dann 25 ms Stoß; Diphthonge gleiten über die halbe Dauer; Übergänge 35 ms (höchstens 40 % des Lauts).
+ * Zwischen Wörtern 60 ms Pause, nach der Phrase 4..8 16tel Atem. Die Phrase beginnt auf einem 16tel. */
+#define VT(ms) ((int)((ms) * (SR / 1000.0f / 32.0f) + 0.5f))     /* ms in Steuer-Ticks (je 32 Samples) */
+#define VW_N 44                                                    /* (die ersten 44 Wörter: Adjektive und Nomen) */
+static int vword_find(const char *w, int n)
+{
+    unsigned k;
+    int i;
+    for (k = 0; k < sizeof VWORDS / sizeof VWORDS[0]; k++) {
+        const char *a = VWORDS[k].w;
+        for (i = 0; i < n && a[i]; i++) {
+            char x = w[i], y = a[i];
+            if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
+            if (y >= 'A' && y <= 'Z') y = (char)(y + 32);
+            if (x != y) break;
+        }
+        if (i == n && !a[i]) return (int)k;
+    }
+    return -1;
+}
+static int vseq_add(int at, int k)
+{
+    const uint8_t *ph = VWORDS[k].ph;
+    int i;
+    if (at > 0 && at < 62) vox.seq[at++] = 0xFE;
+    for (i = 0; ph[i] != 0xFF && at < 62; i++) vox.seq[at++] = ph[i];
+    return at;
+}
+static void vsp_target(int code, int glide, float *o)
+{
+    const vph_t *v = &VPH[code];
+    int k;
+    for (k = 0; k < 3; k++) {
+        o[k] = (float)(glide && v->g[k] ? v->g[k] : v->f[k]);
+        o[3 + k] = (float)v->bw[k] * 1.3f;                   /* (geflüstert: etwas breitere Formanten) */
+        o[6 + k] = (float)v->a[k] * 0.01f;
+    }
+}
+static void vsp_to(const float *t, int ticks)
+{
+    int k;
+    if (ticks < 1) ticks = 1;
+    for (k = 0; k < 9; k++) vox.sinc[k] = (t[k] - vox.sc[k]) / (float)ticks;
+    vox.str = ticks;
+}
+static void vsp_quiet(int ticks)                          /* Pegel auf null, Formanten bleiben */
+{
+    float o[9];
+    int k;
+    for (k = 0; k < 9; k++) o[k] = k < 6 ? vox.sc[k] : 0.0f;
+    vsp_to(o, ticks);
+}
+static void vox_speak_start(void)
+{
+    char t[64];
+    int n = 0, i = 0, nw = 0, w0[8], wl[8];
+    en_title(seed_now, par[P_STYLE], t, (int)sizeof t);
+    while (t[i] && nw < 8) {
+        while (t[i] == ' ') i++;
+        if (!t[i]) break;
+        w0[nw] = i;
+        while (t[i] && t[i] != ' ') i++;
+        wl[nw] = i - w0[nw]; nw++;
+    }
+    float r = vrand();
+    if (r < 0.5f) { for (i = 0; i < nw; i++) { int k = vword_find(t + w0[i], wl[i]); if (k >= 0) n = vseq_add(n, k); } }
+    else if (r < 0.8f && nw > 0) {                        /* das letzte Wort, manchmal zweimal */
+        int k = vword_find(t + w0[nw - 1], wl[nw - 1]);
+        if (k >= 0) { n = vseq_add(n, k); if (vrand() < 0.5f) n = vseq_add(n, k); }
+    }
+    if (!n) { n = vseq_add(n, (int)(vrand() * VW_N) % VW_N); n = vseq_add(n, (int)(vrand() * VW_N) % VW_N); }
+    vox.seq[n] = 0xFF;
+    if (!vox.speak) {                                     /* aus der Stille: die Formanten stehen schon auf dem ersten Laut */
+        float o[9];
+        int k;
+        vsp_target(vox.seq[0] & 0x7F, 0, o);
+        for (k = 0; k < 9; k++) vox.sc[k] = k < 6 ? o[k] : 0.0f;
+    }
+    vox.si = 0; vox.sleft = 0; vox.s2at = 0; vox.speak = 1; vox.env = vox.envt = 1.0f; vox.cons = 0.0f; vox.cgap = 0.0f;
+}
+static void vox_speak_tick(void)
+{
+    int k;
+    if (vox.str > 0) {
+        for (k = 0; k < 9; k++) vox.sc[k] += vox.sinc[k];
+        vox.str--;
+        for (k = 0; k < 3; k++) bq_set(&vox.f[k], BP, vox.sc[k], vox.sc[k] / vox.sc[3 + k], 0);
+    }
+    if (vox.sleft > 0) {
+        if (--vox.sleft == vox.s2at && vox.s2at > 0) {      /* der zweite Abschnitt des Lauts: Stoß oder Gleiten */
+            float o[9];
+            vsp_target(vox.s2code, vox.s2glide, o);
+            vsp_to(o, vox.s2tr);
+            vox.s2at = 0;
+        }
+        return;
+    }
+    uint8_t c = vox.seq[vox.si];
+    if (c == 0xFF) { vox.speak = 0; vsp_quiet(VT(20)); vox.envt = 0.0f; vox.left = 4 + (int)(vrand() * 5.0f); return; }
+    vox.si++;
+    if (c == 0xFE) { vsp_quiet(VT(20)); vox.sleft = VT(60); return; }
+    int code = c & 0x7F, st = (c & VS) != 0;
+    float slot = 95.0f * (st ? 1.6f : 1.0f) * (vox.seq[vox.si] == 0xFF ? 1.4f : 1.0f);
+    const vph_t *v = &VPH[code];
+    float o[9];
+    vox.sleft = VT(slot); vox.s2at = 0;
+    vox.envt = st ? 1.0f : 0.8f;
+    if (v->stop) {                                        /* Stille, dann der Stoß */
+        float sil = slot - 25.0f;
+        vsp_quiet(VT(sil * 0.4f < 20.0f ? sil * 0.4f : 20.0f));
+        vox.s2at = VT(25.0f); vox.s2code = code; vox.s2glide = 0; vox.s2tr = VT(5.0f);
+    } else if (v->g[0]) {                                 /* Diphthong: ansetzen, dann gleiten */
+        vsp_target(code, 0, o);
+        vsp_to(o, VT(slot * 0.25f < 20.0f ? slot * 0.25f : 20.0f));
+        vox.s2at = VT(slot * 0.75f); vox.s2code = code; vox.s2glide = 1; vox.s2tr = VT(slot * 0.5f);
+    } else {
+        vsp_target(code, 0, o);
+        vsp_to(o, VT(slot * 0.4f < 35.0f ? slot * 0.4f : 35.0f));
+    }
+}
 static uint32_t song_no;
 static int key_off, key_home = -1;     /* die Reise: die Tonart des Songs, Halbtöne über P_ROOT (der Stil bleibt immer) */
 
@@ -2311,8 +2448,8 @@ static void fx_set(int i, int on)
             break;
         }
         case FX_DECAY: crush_bits = 16.0f; crush_hold = 1; break;
-        case FX_SCREAM: vox_start(FX_SCREAM, (float)(lo + 36)); break;
-        case FX_GROWL: vox_start(FX_GROWL, (float)(lo + 7)); break;
+        case FX_SCREAM: vox_start(FX_SCREAM, (float)(lo + 22)); break;
+        case FX_GROWL: vox_start(FX_GROWL, (float)(lo + 5)); break;
         case FX_WHISPER: vox_start(FX_WHISPER, (float)(lo + 24)); break;
         case FX_CHOIR: choir.tgt = 1.0f; break;
         case FX_BELL: bell_lead = 0; bell_trig((float)(lo + 24)); break;

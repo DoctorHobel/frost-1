@@ -52,6 +52,7 @@ Built on:
 - **felucca-bsp** by Leo Kuroshita (Hügelton Instruments), MPL-2.0: https://github.com/hugelton/felucca-bsp
 - **ZENITH-1**: model for structure and controls. Taken from it: `build.sh` (Charles Vestal) and `tools/emu_shim/`.
 - **Freeverb** by Jezar at Dreampoint (public domain): the reverb delay times.
+- **klattsch** by Tony Gies, MIT (`LICENSES/MIT-klattsch.txt`): the phoneme table for the whispered words (`app/dsp/vox_speech.h`), after D. H. Klatt (1980), and its timing rules.
 - Built on GitHub with the shared FM-1 builder **fm1-build** (zvenson).
 
 The firmware contains neither M-VAVE code nor the JieLi SDK. The build reads the required SDK files from the SDK (Apache-2.0).

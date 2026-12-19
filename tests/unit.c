@@ -490,6 +490,22 @@ static void stop_tests(void)
     part_i = 0; bar_i = 0; el_part = -1;
 }
 
+/* ------------------------------------------------------------ Stimmen: das Flüstern kennt jedes Titelwort, Auto-FX setzt sie passend */
+static void vox_tests(void)
+{
+    const char *const *L[3] = {W_ADJ, W_NOUN, W_DE};
+    const int N[3] = {(int)(sizeof W_ADJ / sizeof W_ADJ[0]), (int)(sizeof W_NOUN / sizeof W_NOUN[0]), (int)(sizeof W_DE / sizeof W_DE[0])};
+    static const char *const F[] = {"of", "the", "The", "Under", "In", "Moon", "Eternal"};
+    int i, k, miss = 0;
+    char t[96];
+    for (k = 0; k < 3; k++) for (i = 0; i < N[k]; i++) miss += vword_find(L[k][i], (int)strlen(L[k][i])) < 0;
+    for (i = 0; i < (int)(sizeof F / sizeof F[0]); i++) miss += vword_find(F[i], (int)strlen(F[i])) < 0;
+    snprintf(t, sizeof t, "Fluestern: jedes Wort der Songtitel hat eine Aussprache (%d fehlen)", miss);
+    check(miss == 0, t);
+    int bad = 0;
+    for (i = 0; i < (int)(sizeof VWORDS / sizeof VWORDS[0]); i++) for (k = 0; VWORDS[i].ph[k] != 0xFF; k++) bad += (VWORDS[i].ph[k] & 0x7F) >= VP_COUNT;
+    check(bad == 0, "Fluestern: alle Laute in der Lauttabelle");
+}
 int main(void)
 {
     float p1 = pitch_of(1.0f), p2 = pitch_of(2.6f);
@@ -514,5 +530,6 @@ int main(void)
     fx_auto_tests();
     climax_tests();
     stop_tests();
+    vox_tests();
     return fails ? 1 : 0;
 }

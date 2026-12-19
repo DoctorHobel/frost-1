@@ -322,8 +322,8 @@ static const int8_t VOX_RHY[3][6][10] = {
 static const uint8_t VOX_VW[3][6] = {{4, 3, 1, 1, 0, 5}, {2, 0, 0, 5, 4, 1}, {3, 3, 2, 2, 2, 1}};
 static const uint8_t VOX_CW[3][7] = {{6, 2, 0, 1, 0, 1, 1}, {5, 3, 0, 0, 0, 1, 2}, {2, 3, 3, 2, 2, 2, 2}};
 /* Tonhöhe je Silbe (Halbtöne über der Lage der Stimme), Ansatz von unten, Fall auf der letzten langen Silbe */
-static const int8_t VOX_PITCH[3][4] = {{0, 2, 3, -2}, {0, 0, -1, 1}, {0, 0, 0, 0}};
-static const int8_t VOX_SCOOP[3] = {-3, -1, 0}, VOX_FALL[3] = {-7, -3, 0};
+static const int8_t VOX_PITCH[3][4] = {{0, 2, 1, -2}, {0, 0, -1, 1}, {0, 0, 0, 0}};
+static const int8_t VOX_SCOOP[3] = {-2, -1, 0}, VOX_FALL[3] = {-5, -3, 0};
 /* Wo Auto-FX die Stimmen einsetzt: Teiltypen (Bit je PT_), Intensität von..bis, Länge in Takten. Sie beginnen auf der
  * Eins. Schrei und Growl in den lauten Hauptteilen, Flüstern in den ruhigeren Stellen, der Chor in Intro, C, Bridge,
  * Höhepunkt und Outro. Passt der Teil gerade nicht, wartet die Stimme bis zu 30 s auf einen passenden. Von Hand gehen alle Effekte immer. */
