@@ -252,8 +252,9 @@ c = load(f"{ctrl_d}/a.wav")
 calm_d, _ = run("fx_ctrl_calm", fxl(None, True))
 cc = load(f"{calm_d}/a.wav")
 NAMES = ["Blast jetzt", "Halftime", "Raserei", "Feedback", "Pick-Slide", "Dive", "Dissonanz", "Harmonie", "Palm Mute",
-         "Fill", "Becken-Wand", "Tom-Ritual", "Glocke", "Reverse", "Ewiger Hall", "Keller", "Zerfall", "Stutter",
-         "Pumpen", "Gate", "Schrei", "Growl", "Fluestern", "Moenchschor", "Sturm"]
+         "Fill", "Becken-Wand", "Tom-Ritual", "Glocke", "Reverse", "Ewiger Hall", "Keller",
+         "Schrei", "Growl", "Fluestern", "Moenchschor", "Sturm"]        # (Zerfall, Stutter, Pumpen, Gate: gestrichen am 19.12.)
+SCREAM_OFF = 16                                                   # Schrei: abgeschaltet (19.12.), die Taste bleibt stumm
 fx_res = []
 for i, nm in enumerate(NAMES):
     d, log = run(f"fx{i:02d}", fxl(i, i in CALM))
@@ -268,9 +269,6 @@ for i, nm in enumerate(NAMES):
     if i == 13:                                     # Reverse: wie stark weicht das Signal vom Referenzlauf ab
         n = min(len(E), len(cE)); dd = db(E[:n] - cE[:n]) - db(cE[:n])
         audible = audible or dd > -6; extra = f", Abweichung {dd:+.0f} dB"
-    if i == 17:                                     # Stutter: das Signal wiederholt sich in Sechzehnteln
-        L = int(SR * 60 / 190 / 4); rc = np.corrcoef(E[:-L], E[L:])[0, 1]
-        audible = audible or rc > 0.6; extra = f", Wiederholung {rc:.2f}"
     if i == 3:                                      # Feedback: ein einzelner Ton; liegt er auf einem Ton des Riffs, sieht ihn nur das Schmalband
         n = min(len(E), len(cE)); w = np.hanning(n)
         pk = float(np.max(20 * np.log10((np.abs(np.fft.rfft(E[:n] * w)) + 1e-6) / (np.abs(np.fft.rfft(cE[:n] * w)) + 1e-6))[int(200 * n / SR):int(5000 * n / SR)]))
@@ -279,13 +277,16 @@ for i, nm in enumerate(NAMES):
         audible = audible or UNIT.get(i, False); extra = ", Einzeltest " + ("ok" if UNIT.get(i) else "FEHLT")
     back = rs < 1.0 and rf < 2.5 and abs(rl) < 1.5
     fx_res.append((i, nm, sd, fd, dl, rs, rf, rl))
+    if i == SCREAM_OFF:
+        finding("Effekte", not audible, f"{nm}: abgeschaltet, die Taste bleibt stumm", f"Klangfarbe {sd:.1f} / fein {fd:.1f} dB, Pegel {dl:+.1f} dB")
+        continue
     finding("Effekte", audible, f"{nm}: deutlich hoerbar", f"Klangfarbe {sd:.1f} / fein {fd:.1f} dB, Pegel {dl:+.1f} dB{extra}")
     finding("Effekte", back, f"{nm}: nach dem Loesen wieder normal", f"Rest: {rs:.1f} / fein {rf:.1f} dB, Pegel {rl:+.1f} dB")
 
 # Halten statt tippen: nur solange gedrückt
-d, log = run("fx_hold", ["wait 6000", "tap EDIT", "tap FX", "wav a.wav", "wait 2000", "key 17 down", "wait 2000", "key 17 up", "wait 5000"])
+d, log = run("fx_hold", ["wait 6000", "tap EDIT", "tap FX", "wav a.wav", "wait 2000", "key 15 down", "wait 2000", "key 15 up", "wait 5000"])
 x = load(f"{d}/a.wav")
-finding("Effekte", sdist(win(c, 4.5, 6.5), win(x, 4.5, 6.5)) < 1.0, "Effekt gehalten (Stutter): endet mit dem Loslassen",
+finding("Effekte", sdist(win(c, 4.5, 6.5), win(x, 4.5, 6.5)) < 1.0, "Effekt gehalten (Keller): endet mit dem Loslassen",
         f"Rest {sdist(win(c, 4.5, 6.5), win(x, 4.5, 6.5)):.1f} dB")
 
 # ------------------------------------------------------------------ 5 Tasten: Tremolo-Halten, Lead, Arrangeur
@@ -338,9 +339,9 @@ d, log = run("autofx_long", lines, prelude=False)
 finding("Effekte", "FAIL" not in log, "Auto-FX 100, 154 s, sieben Stilwechsel: danach keine haengende Stimme, kein haengender Chor",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 # von Hand: Schrei und Growl eingerastet, beide wieder gelöst
-d, log = run("vox_manual", ["wait 6000", "tap FX", "tapkey 20", "wait 1500", "tapkey 21", "wait 1500", "tapkey 21", "wait 300", "tapkey 20", "wait 3000",
-                            "expect vox 0", "tapkey 23", "wait 2000", "tapkey 23", "wait 8000", "expect choir 0"])
-finding("Effekte", "FAIL" not in log, "Schrei + Growl eingerastet und geloest, Chor an und aus: nichts haengt", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
+d, log = run("vox_manual", ["wait 6000", "tap FX", "tapkey 18", "wait 1500", "tapkey 17", "wait 1500", "tapkey 17", "wait 300", "tapkey 18", "wait 3000",
+                            "expect vox 0", "tapkey 19", "wait 2000", "tapkey 19", "wait 8000", "expect choir 0"])
+finding("Effekte", "FAIL" not in log, "Fluestern + Growl eingerastet und geloest, Chor an und aus: nichts haengt", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 d, log = run("home_cycle", ["wait 2000", "tap ENV", "tap HOME", "expect view 0", "tap HOME", "expect view 1", "tap HOME", "expect view 2",
                              "tap HOME", "expect view 0", "tap HOME", "tap HOME", "tap HOME", "expect view 0"])
 finding("Bedienung", "FAIL" not in log, "HOME: Song -> Album -> Bild -> Song, aus dem Bild zurueck zum Song", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
@@ -551,7 +552,7 @@ finding("Generator", all(same), "Gleicher Seed ergibt bitgleich gleiches Audio (
 # Stimmen (Schrei, Growl, Flüstern) solo: sie singen Phrasen mit Atempausen, sind gedoppelt (links und rechts nicht gleich)
 # und setzen beim Drücken sofort ein (die erste Silbe auf dem nächsten 16tel)
 VMUTE = ["t=0 set=39:0"] + [f"t=0 set={p}:0" for p in (13, 15, 17, 21, 31, 32)]
-for fx, nm in ((20, "Schrei"), (21, "Growl"), (22, "Fluestern")):
+for fx, nm in ((17, "Growl"), (18, "Fluestern")):
     f = f"{OUT}/vox_{fx}.wav"
     subprocess.run([SK, "0", "14", f, "666"] + VMUTE + [f"t=1 fxon={fx}"], capture_output=True, check=True)
     w = wave.open(f); x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2).astype(float) / 32768

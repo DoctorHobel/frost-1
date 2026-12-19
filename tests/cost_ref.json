@@ -27,10 +27,6 @@
   "kern1": 1098.0,
   "kern2": 816.2
  },
- "Raw + Scream": {
-  "kern1": 1621.0,
-  "kern2": 1027.5
- },
  "Raw + Growl": {
   "kern1": 1625.5,
   "kern2": 1027.5
@@ -43,8 +39,8 @@
   "kern1": 1622.5,
   "kern2": 1027.5
  },
- "Raw + Choir + Scream": {
-  "kern1": 1790.1,
+ "Raw + Choir + Growl": {
+  "kern1": 1794.6,
   "kern2": 1027.5
  },
  "Atmo + Choir + Whisper": {

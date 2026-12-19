@@ -946,7 +946,7 @@ static void draw_fx(void)
     {
         int last = -1;
         for (i = 0; i < EN_NFX; i++) if (en_st.fx_on >> i & 1u) last = i;
-        cv_text(6, 26, &FONT_S, last >= 0 ? EN_FX_NAME[last] : "Key = effect (F3 .. F5)", last >= 0 ? C_WHITE : C_DIM);
+        cv_text(6, 26, &FONT_S, last >= 0 ? EN_FX_NAME[last] : "Key = effect (F3 .. C#5)", last >= 0 ? C_WHITE : C_DIM);
     }
     cv_blit(0, 124);
 }

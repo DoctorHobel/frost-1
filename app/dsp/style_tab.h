@@ -330,7 +330,6 @@ static const int8_t VOX_SCOOP[3] = {-2, -1, 0}, VOX_FALL[3] = {-5, -3, 0};
 typedef struct { uint8_t fx, types, imin, imax, bars; } vox_place_t;
 #define PTB(t) (1u << (t))
 static const vox_place_t VOX_PLACE[] = {
-    {FX_SCREAM, PTB(PT_A) | PTB(PT_B) | PTB(PT_C) | PTB(PT_CLIMAX), 3, 5, 4},
     {FX_GROWL, PTB(PT_A) | PTB(PT_B) | PTB(PT_C), 3, 5, 4},
     {FX_WHISPER, PTB(PT_INTRO) | PTB(PT_B) | PTB(PT_C) | PTB(PT_BRIDGE) | PTB(PT_OUTRO), 0, 3, 4},
     {FX_CHOIR, PTB(PT_INTRO) | PTB(PT_C) | PTB(PT_BRIDGE) | PTB(PT_CLIMAX) | PTB(PT_OUTRO), 0, 5, 4}};

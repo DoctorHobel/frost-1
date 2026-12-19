@@ -1,7 +1,7 @@
 /* FROST-1: die Engine ohne Oberfläche als WAV (Hörproben, Pegel, Rechenzeit).
  *   cc -O2 -DEN_HOST -Iapp/dsp -Ibase/include -o sketch tools/sketch.c app/dsp/frost.c
  *   ./sketch STYLE SECONDS out.wav [SEED] ["t=SEC cmd" ...] (Befehle: fxon=N, fxoff=N, keyon=NOTE, keyoff=NOTE,
- *   part=P, set=P:V, rec, next) */
+ *   part=P, set=P:V, rec, next, vocals) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +48,7 @@ int main(int argc, char **argv)
                 else if (sscanf(cmd, "set=%d:%d", &x, &y) == 2) en_set(x, y);
                 else if (!strcmp(cmd, "rec")) en_rec(1);
                 else if (!strcmp(cmd, "next")) en_next_part();
+                else if (!strcmp(cmd, "vocals")) en_vocals(1);
                 argv[a][0] = '!';
             }
         }

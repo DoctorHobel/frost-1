@@ -23,12 +23,11 @@ STY = [0, 1, 2, 3, 4, 5, 7]                       # (War ist abgeschaltet)
 NOFX = "t=0 set=39:0"                              # Auto-FX aus: jede Szene spielt immer dasselbe
 SCENES = {f"{STYLE_NM[s]}": (s, [NOFX]) for s in STY}
 SCENES.update({                                    # die Stimmen und der Chor laufen auf Kern 1
-    "Raw + Scream": (0, [NOFX, "t=1 fxon=20"]),
-    "Raw + Growl": (0, [NOFX, "t=1 fxon=21"]),
-    "Raw + Whisper": (0, [NOFX, "t=1 fxon=22"]),
-    "Raw + Monk choir": (0, [NOFX, "t=1 fxon=23"]),
-    "Raw + Choir + Scream": (0, [NOFX, "t=1 fxon=23", "t=1 fxon=20"]),
-    "Atmo + Choir + Whisper": (1, [NOFX, "t=1 fxon=23", "t=1 fxon=22"]),
+    "Raw + Growl": (0, [NOFX, "t=1 fxon=17"]),
+    "Raw + Whisper": (0, [NOFX, "t=1 fxon=18"]),
+    "Raw + Monk choir": (0, [NOFX, "t=1 fxon=19"]),
+    "Raw + Choir + Growl": (0, [NOFX, "t=1 fxon=19", "t=1 fxon=17"]),
+    "Atmo + Choir + Whisper": (1, [NOFX, "t=1 fxon=19", "t=1 fxon=18"]),
 })
 
 

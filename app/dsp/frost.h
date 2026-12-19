@@ -86,7 +86,7 @@ enum { FE_NONE, FE_BLAST, FE_SKANK, FE_DBEAT, FE_DOUBLE, FE_HALF, FE_MID, FE_N }
 extern const char *const EN_FEEL_NAME[FE_N];
 
 /* Effekte (FX-Menü: eine Taste je Effekt) */
-#define EN_NFX 25
+#define EN_NFX 21
 extern const char *const EN_FX_NAME[EN_NFX];
 extern const char *const EN_FX_SHORT[EN_NFX];
 
@@ -103,6 +103,7 @@ void en_key(int note, int on);                 /* eine Taste (MIDI-Note der Tast
 void en_keys_off(void);
 void en_fx(int i, int on);                     /* Effekt i an (1) / aus (0) */
 void en_fx_off(void);
+void en_vocals(int on);                       /* Vocal-Ebene (Demo): Whisper singt in den Hauptteilen */
 void en_rec(int on);                           /* Riff-Rekorder: Aufnahme ab dem nächsten Takt / stoppen */
 void en_out(int headphones);                   /* 0 Lautsprecher, 1 Kopfhörer */
 /* vorgemerkter Wechsel: Werte vormerken (stage), dann scharf schalten. Am Wechselpunkt (P_SWITCH) übernimmt die Engine
