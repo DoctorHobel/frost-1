@@ -642,7 +642,7 @@ typedef struct {
     float sc[9], sinc[9];               /* F1..F3, Bandbreiten, Pegel A1..A3 jetzt und je Tick */
 } vox_t;
 static vox_t vox;
-static int vox_root = 52;                /* der Akkordgrundton jetzt (MIDI, aus der Akkordanzeige) */
+static int vox_root = 52;                /* der Akkordgrundton jetzt (MIDI, C3 + Tonklasse) */
 static inline float vrand(void) { vox.rng = vox.rng * 1664525u + 1013904223u; return (float)(vox.rng >> 8) * (1.0f / 16777216.0f); }
 static inline float vnoise(void) { return vrand() * 2.0f - 1.0f; }
 static void vox_syllable(void);          /* (nach style_tab.h: die Rhythmen) */
@@ -2765,13 +2765,13 @@ static void on_step(void)
         }
         if (step_i == 0) {
             int r = root_now(step_abs) % 12, th = third_of((r - lo % 12 + 12) % 12), k;
-            int nt[3] = {52 + r, 52 + r + th, 52 + r + fifth_of((r - lo % 12 + 12) % 12)};
+            int nt[3] = {48 + r, 48 + r + th, 48 + r + fifth_of((r - lo % 12 + 12) % 12)};   /* (bis 19.12.: 52 + r, eine große Terz zu hoch) */
             if (nt[0] > 58) for (k = 0; k < 3; k++) nt[k] -= 12;
             for (k = 0; k < 3; k++) nt[k] += (int)pad_oct;
             for (k = 0; k < 3; k++) { pad.f[k * 2] = mtof((float)nt[k] - 0.07f); pad.f[k * 2 + 1] = mtof((float)nt[k] + 0.08f); }
             int cn[4] = {nt[0] - 12, nt[0] - 5, nt[0], nt[1]};
             for (k = 0; k < 4; k++) choir.f[k] = mtof((float)cn[k]);
-            vox_root = 52 + r;
+            vox_root = 48 + r;
             if (bar_i % 2 == 0 && vrand() < 0.5f) choir_vowel((int)(vrand() * 3.0f));   /* der Chor wechselt den Vokal, langsam */
         }
         wind.tgt = playing ? ((float)par[P_WIND] * 0.01f) * (p->type == PT_INTRO || p->type == PT_OUTRO || lv == 0 ? 1.0f : 0.3f)
@@ -3073,7 +3073,7 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     float drums_g = dlvl * (1.0f - 0.35f * kv);
     float width = 1.0f - 0.3f * kv;
     float revs = (float)par[P_REV] * 0.01f;
-    float fxl = (float)par[P_FXLVL] * 0.01f, voxl = (float)par[P_VOX] * 0.01f * fxl;
+    float fxl = (float)par[P_FXLVL] * 0.01f, voxl = (float)par[P_VOX] * 0.01f * 0.7f;   /* (Vocals unabhängig vom FX-Pegel; 0,7 = bisheriger Pegel bei FX 70) */
     float fxrev = (float)par[P_FXREV] * 0.01f;
     int speaker = par[P_SPEAKER] == 2 || (par[P_SPEAKER] == 0 && !headphones);
     float ceiling = speaker ? 0.5f : 0.95f;
