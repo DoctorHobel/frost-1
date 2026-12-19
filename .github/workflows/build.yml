@@ -93,7 +93,7 @@ jobs:
       test: |
         set -euo pipefail
         [ -f app/build/frost.fwsc ]
-        sudo apt-get install -y -qq valgrind
+        sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
         sh tests/run_tests.sh
       packages: build/release-assets/*
 
