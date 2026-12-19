@@ -600,10 +600,17 @@ enum { C_NONE, C_H, C_S, C_SCH, C_F, C_T, C_K, C_N };                  /* Konson
 typedef struct {
     float fmul, bwmul, oq, voiced, jit, shim, sub, asp, rasp, drive, hp, lp, g[4], vol, pdec;   /* pdec: Rauschstoß je Periode (s) */
 } vxs_t;
+#ifndef VX_SCREAM_ROW
+#define VX_SCREAM_ROW {0.82f, 1.8f, 0.45f, 0.30f, 0.12f, 0.55f, 0.55f, 0.30f, 1.80f, 6.5f, 130.0f, 2600.0f, {1.2f, 0.75f, 0.28f, 0.1f}, 2.2f, 0.0035f}
+#endif
+#ifndef VX_SCREAM_NOTE
+#define VX_SCREAM_NOTE 10
+#endif
 static const vxs_t VXS[3] = {
-    /* Schrei (Taschenfalten, Strohbass): mittlere, chaotische Tonhöhe, je Periode ein Rauschstoß, offener Vokal, die
-     * Energie bei 2,5..4 kHz; der Ton selbst tritt zurück */
-    {1.18f, 2.2f, 0.40f, 0.30f, 0.10f, 0.50f, 0.50f, 0.30f, 1.60f, 6.0f, 300.0f, 7500.0f, {0.6f, 0.8f, 1.1f, 1.0f}, 1.40f, 0.0025f},
+    /* Schrei (Taschenfalten, Strohbass): dunkel (Jaros Wahl: Variante C, noch dunkler), chaotische Tonhöhe eine kleine
+     * Septime über dem Grundton, je Periode ein Rauschstoß, offener Vokal, Schwerpunkt um 0,6 kHz; heller als der Growl
+     * nur durch mehr Rauschen und die offenen Vokale (a, ä statt o, u) */
+    VX_SCREAM_ROW,
     /* Growl: tief, jede zweite Periode schwach (hörbar halb so hoch), gurgelnde Rauschstöße, dunkle Vokale, Brustraum */
     {0.78f, 1.6f, 0.50f, 0.45f, 0.15f, 0.60f, 0.70f, 0.25f, 1.40f, 7.0f, 60.0f, 2800.0f, {1.2f, 0.8f, 0.4f, 0.2f}, 2.90f, 0.004f},
     /* Flüstern: nur Hauch, breite Formanten; spricht die Wörter des Songtitels */
@@ -2448,7 +2455,7 @@ static void fx_set(int i, int on)
             break;
         }
         case FX_DECAY: crush_bits = 16.0f; crush_hold = 1; break;
-        case FX_SCREAM: vox_start(FX_SCREAM, (float)(lo + 22)); break;
+        case FX_SCREAM: vox_start(FX_SCREAM, (float)(lo + VX_SCREAM_NOTE)); break;
         case FX_GROWL: vox_start(FX_GROWL, (float)(lo + 5)); break;
         case FX_WHISPER: vox_start(FX_WHISPER, (float)(lo + 24)); break;
         case FX_CHOIR: choir.tgt = 1.0f; break;
