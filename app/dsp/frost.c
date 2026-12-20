@@ -68,13 +68,18 @@ const char *const EN_FX_NAME[EN_NFX] = {
     "Blast now", "Halftime", "Frenzy", "Feedback", "Pick slide", "Dive", "Dissonance", "Harmony",
     "Palm Mute", "Fill", "Cymbal wall", "Tom ritual", "Bell",
     "Reverse", "Endless reverb", "Basement",
-    "Scream (off)", "Growl", "Whisper", "Monk choir", "Storm"};
+    "Scream (off)", "Growl (off)", "Whisper", "Monk choir", "Storm"};
 const char *const EN_FX_SHORT[EN_NFX] = {
     "BLST", "HALF", "RAGE", "FDBK", "SLID", "DIVE", "DISS", "HARM", "MUTE",
     "FILL", "CYMB", "TOMS", "BELL",
     "REV", "FREZ", "BSMT",
     "----", "GROW", "WHSP", "CHOR", "STRM"};
 
+const int8_t EN_FX_KEY[EN_FX_KEYS] = {
+    FX_BLAST, FX_REVERSE, FX_HALF, FX_FREEZE, FX_RAGE, FX_CELLAR, FX_FILL,      /* F3 F#3 G3 G#3 A3 A#3 B3 */
+    FX_CYMWALL, FX_STORM, FX_TOMS, FX_BELL, FX_MUTE,                            /* C4 C#4 D4 D#4 E4 */
+    FX_SLIDE, FX_WHISPER, FX_DIVE, -1, FX_HARM, FX_CHOIR, FX_DISSO, FX_FEEDBACK, /* F4 F#4 G4 G#4 (frei) A4 A#4 B4 C5 */
+    -1, -1, -1, -1, -1, -1, -1};                                                 /* C#5 (frei für Scream) D5 .. G5 */
 static const en_param_t PARAMS[P_NPARAMS] = {
     {"Style", 0, EN_NSTYLES - 1, 0},
     {"Tempo", 50, 260, 190}, {"Frenzy", 0, 100, 50}, {"KVLT", 0, 100, 80}, {"Chaos", 0, 100, 35},
@@ -91,7 +96,8 @@ static const en_param_t PARAMS[P_NPARAMS] = {
     {"Journey", 0, 3, 2}, {"Speaker", 0, 2, 0}, {"Sleep", 0, 3, 0}, {"Switch", 0, 2, 0}, {"Mask", 1, 4095, 0x5AB},
     {"Prog", 0, 8, 0},
     {"Guitar 2", 0, 100, 75},
-    {"Voice", 0, 3, 1}, {"Rate", 0, 3, 0}, {"Density", 0, 3, 1}, {"Text", 0, 2, 1},
+    {"Voice", 0, 1, 0}, {"Rate", 0, 3, 0}, {"Density", 0, 3, 1}, {"Text", 0, 2, 1},
+    {"Accents", 0, 2, 2}, {"Auto pool", 0, 2, 0}, {"Out level", 0, 2, 0}, {"Click", 0, 1, 0},
 };
 const en_param_t *en_param_info(int i) { return &PARAMS[i < 0 ? 0 : i >= P_NPARAMS ? P_NPARAMS - 1 : i]; }
 
@@ -115,7 +121,10 @@ void en_param_text(int i, int v, char *b)
     static const char *const JOURN[4] = {"Off", "Stay", "Sometimes", "Often"};
     static const char *const SPKN[3] = {"Auto", "Off", "On"};
     static const char *const SLEEPN[4] = {"Off", "30 min", "60 min", "90 min"};
-    static const char *const VMODEN[4] = {"Off", "Whisper", "Growl", "Alternate"};
+    static const char *const VMODEN[2] = {"Off", "Whisper"};                /* (Growl und Wechsel: bis 0.8) */
+    static const char *const ACCN[3] = {"Off", "Light", "On"};
+    static const char *const POOLN[3] = {"All", "Band", "Sound"};
+    static const char *const OUTN[3] = {"0 dB", "-6 dB", "-12 dB"};
     static const char *const VRATEN[4] = {"Sync", "50%", "100%", "150%"};
     static const char *const VDENSN[4] = {"Sparse", "Normal", "Dense", "Always"};
     static const char *const VTEXTN[3] = {"Title", "Title+lines", "Lines"};
@@ -137,7 +146,11 @@ void en_param_text(int i, int v, char *b)
     case P_PROG: if (v <= 0) s_cpy(b, "Auto", 12); else { b[0] = 'F'; b[1] = 'o'; b[2] = 'l'; b[3] = 'g'; b[4] = 'e'; b[5] = ' '; b[6] = (char)('0' + v % 10); b[7] = 0; } break;
     case P_SPEAKER: s_cpy(b, SPKN[v % 3], 12); break;
     case P_SLEEP: s_cpy(b, SLEEPN[v & 3], 12); break;
-    case P_VMODE: s_cpy(b, VMODEN[v & 3], 12); break;
+    case P_VMODE: s_cpy(b, VMODEN[v & 1], 12); break;
+    case P_ACCENT: s_cpy(b, ACCN[v % 3], 12); break;
+    case P_POOL: s_cpy(b, POOLN[v % 3], 12); break;
+    case P_OUTLVL: s_cpy(b, OUTN[v % 3], 12); break;
+    case P_CLICK: s_cpy(b, v ? "On" : "Off", 12); break;
     case P_VRATE: s_cpy(b, VRATEN[v & 3], 12); break;
     case P_VDENS: s_cpy(b, VDENSN[v & 3], 12); break;
     case P_VTEXT: s_cpy(b, VTEXTN[v % 3], 12); break;
@@ -160,7 +173,7 @@ void en_style_recipe(int st, int16_t *p)
     case ST_DSBM:
         p[P_TEMPO] = 84; p[P_KVLT] = 55; p[P_SCALE] = 1; p[P_MINOR] = 0; p[P_TUNING] = 1; p[P_ROOT] = 9; p[P_TREM] = 1; p[P_GAIN] = 55; p[P_CHAR] = 45;
         p[P_LEAD] = 70; p[P_REV] = 70; p[P_SIZE] = 90; p[P_ATMO] = 50; p[P_RAGE] = 35; p[P_BDEC] = 220;
-        p[P_KDEC] = 120; break;
+        p[P_KDEC] = 120; p[P_ACCENT] = 1; break;         /* (Akzente leicht: wie 0.8, nur einmal halbiert) */
     case ST_SYMPH:                                     /* Orchester vorn: Fläche eine Oktave höher, Chor, glatte Produktion */
         p[P_TEMPO] = 175; p[P_KVLT] = 10; p[P_SCALE] = 2; p[P_MINOR] = 0; p[P_TUNING] = 1; p[P_ROOT] = 2;
         p[P_CHAR] = 55; p[P_ATMO] = 100; p[P_GLVL] = 62; p[P_REV] = 55; p[P_SIZE] = 85; p[P_LEAD] = 45; p[P_CYM] = 70; break;
@@ -175,11 +188,11 @@ void en_style_recipe(int st, int16_t *p)
     case ST_WAR:                                       /* Krach: Dauer-Blast, tief (C#), Bass laut, kein Raum */
         p[P_TEMPO] = 235; p[P_KVLT] = 65; p[P_SCALE] = 4; p[P_TUNING] = 2; p[P_ROOT] = 1; p[P_GAIN] = 100; p[P_CHAR] = 35;
         p[P_LEAD] = 10; p[P_REV] = 8; p[P_SIZE] = 20; p[P_ATMO] = 0; p[P_WIND] = 0; p[P_RAGE] = 70; p[P_CHAOS] = 60;
-        p[P_BLVL] = 90; p[P_BCUT] = 60; break;
+        p[P_BLVL] = 90; p[P_BCUT] = 60; p[P_ACCENT] = 0; break;
     case ST_NIGHT:
         p[P_TEMPO] = 66; p[P_KVLT] = 30; p[P_SCALE] = 5; p[P_MINOR] = 0; p[P_ROOT] = 9; p[P_RAGE] = 0; p[P_LEAD] = 50; p[P_REV] = 85;
         p[P_SIZE] = 95; p[P_ATMO] = 100; p[P_WIND] = 60; p[P_GLVL] = 70; p[P_GAIN] = 35; p[P_DLVL] = 0; p[P_TREM] = 0;
-        p[P_VMODE] = 0; break;                            /* (Nightwatch bleibt instrumental) */
+        p[P_ACCENT] = 0; break;                           /* (Nightwatch: keine Akzente; die Vocal-Ebene ist seit 0.9 überall aus) */
     }
     p[P_GLVL2] = p[P_GLVL];                               /* Mixer: beide Gitarren gleich laut */
     p[P_CMASK] = (int16_t)SCALE_MASK[p[P_SCALE] % SC_CUSTOM];   /* Custom beginnt als die Skala des Stils */
@@ -203,6 +216,7 @@ enum { C_PLAY = 1, C_NEW, C_NEXT, C_PREQ, C_BANN, C_KEY, C_KEYSOFF, C_FX, C_FXOF
 static volatile uint32_t cmd_ring[NCMD];
 static volatile uint32_t cmd_w, cmd_r;
 static volatile uint32_t new_seed;
+static volatile uint8_t new_form_req = EN_FORM_NOW;   /* die Songform des nächsten Songs (0.9: alte Favoriten 0) */
 static void post(uint32_t c, uint32_t a, uint32_t b)
 {
     uint32_t w = cmd_w;
@@ -221,7 +235,8 @@ void en_set(int p, int v)
 }
 int en_get(int p) { return p >= 0 && p < P_NPARAMS ? par_ui[p] : 0; }
 void en_play(int on) { post(C_PLAY, (uint32_t)on, 0); }
-void en_new_song(uint32_t seed) { new_seed = seed; post(C_NEW, 0, 0); }
+void en_new_song(uint32_t seed) { en_new_song_form(seed, EN_FORM_NOW); }
+void en_new_song_form(uint32_t seed, int form) { new_seed = seed; new_form_req = (uint8_t)form; post(C_NEW, 0, 0); }
 void en_next_part(void) { post(C_NEXT, 0, 0); }
 void en_part_req(int part) { post(C_PREQ, (uint32_t)part, 0); }
 void en_bann(int on) { post(C_BANN, (uint32_t)on, 0); }
@@ -390,30 +405,57 @@ typedef struct {
     float acc;                          /* Akzent des letzten Anschlags (nach dem Amp; 1 = keiner) */
 } gtr_t;
 static gtr_t gtr[3];                    /* 0 links, 1 rechts, 2 Lead */
-static int tone_char = -1, tone_gain = -1, tone_body = -1, tone_atmo = -1;
-static float body_carve = 1.0f;          /* Platz für die Fläche: über dem ATMO des Stils baut sich die Anhebung bei 170 Hz bis ATMO 100 ab
-                                            (1 = ganz; Befund 20.12.: der Gitarrenkörper verdeckte Fläche und ATMO-Regler) */
-static int tone_atmo_def = 40;
+static int tone_char = -1, tone_gain = -1, tone_body = -1, tone_carve = -1, tone_sty = -1;
+static float body_carve = 1.0f;          /* Platz für Fläche und Chor (1 = ganz): über dem ATMO-Standard des Stils und solange der
+                                            Mönchschor (Effekt) hörbar klingt, baut sich die Anhebung bei 170 Hz ab (Befund 20.12.:
+                                            der Gitarrenkörper verdeckte Fläche und Chor). Stile mit ATMO-Standard ab 90 (Symphonic,
+                                            Nightwatch) dünnen nicht aus (0.9; bis 0.8 sprang Symphonic bei ATMO 99 -> 100). */
+static float body_now = -1.0f;          /* die Körperstufe gleitet (0.9): kein Sprung an Teilgrenzen (Tremolo, Akkord, Arpeggio, Outro) */
+static float carve_chw;                 /* Platz für den Mönchschor: folgt seinem wirksamen Pegel (Hüllkurve x FX-Pegel), gleitend */
+static int carve_def_sty = -1, carve_def = 40;
+static float click_env, click_ph, click_inc;   /* der Click beim Aufnehmen (Sinus, 15 ms; 0.9) */
 /* Körper (Tiefmitten, seit 0.8): wie viel der Grundtöne vor der Verzerrung bleibt und wie die Box um 170 Hz anhebt.
  * 0 = bis 0.7 (Vergleich), 1 moderat, 2 deutlich; je Stil in style_tab.h (ST_BODY). Je Stufe: Hochpass vor dem Amp
- * (a - b * Charakter), Hochpass zwischen den Stufen, Box-Hochpass (a - b * Charakter, Güte), Box-Anhebung (Hz, Güte, dB a + b * Charakter) */
+ * (a - b * Charakter), Hochpass zwischen den Stufen, Box-Hochpass (a - b * Charakter, Güte), Box-Anhebung (Hz, Güte, dB a + b * Charakter).
+ * Zwischenwerte (0.9) mischen die Nachbarstufen: so gleitet der Klang, und 0,5 ist die Zwischenstufe A/B. */
 typedef struct { float th0, th1, is, ch0, ch1, chq, lof, loq, log0, log1; } body_t;
 static const body_t BODY[3] = {
     {700.0f, 480.0f, 140.0f, 150.0f, 80.0f, 1.0f, 115.0f, 1.2f, -2.0f, 7.0f},
     {250.0f, 120.0f, 85.0f, 85.0f, 20.0f, 0.8f, 170.0f, 0.8f, 9.0f, 1.0f},
     {160.0f, 60.0f, 80.0f, 80.0f, 10.0f, 0.8f, 170.0f, 0.8f, 11.0f, 0.0f}};
+#define BODY_Q 20                       /* Raster der gleitenden Stufe (1/20) und des Platzes (1/40): Filter nur bei Änderung neu */
+#ifndef CARVE_Q
+#define CARVE_Q 40
+#endif
 #if defined(EN_HOST) || defined(PLAT_HOST)
-static int en_body_force = -1;          /* Hörproben: eine Stufe für alle Stile (-1: die des Stils) */
-static int en_hold_force = -1;          /* Hörproben: Stufe bei gehaltenen Akkorden (-1: die des Stils) */
+static float en_body_force = -1.0f;     /* Hörproben: eine Stufe für alle Stile (-1: die des Stils; 3 = FROST_BODYDEF) */
+static float en_hold_force = -1.0f;     /* Hörproben: Stufe bei gehaltenen Akkorden (-1: die des Stils; auch 0,5 = Zwischenstufe) */
 static body_t body_test;                /* Hörvergleich: FROST_BODY=3 mit FROST_BODYDEF="th0,th1,is,ch0,ch1,chq,lof,loq,log0,log1" */
+static unsigned en_solo_off;            /* Diagnose: Gruppen nur in der Summe stumm, alle Steuersignale bleiben (FROST_MUTE, Bits:
+                                           1 Drums, 2 Bass, 4 Fläche+Wind, 8 Chor, 16 Stimme, 32 Glocke, 64 Gitarren, 128 Lead) */
+#define SOLO_K(b) ((en_solo_off & (b)) ? 0.0f : 1.0f)
+static int en_noglide;                  /* Vergleich: die Körperstufe springt (wie bis 0.8), FROST_NOGLIDE=1 */
+#else
+#define SOLO_K(b) 1.0f
 #endif
 
-static void gtr_tone(gtr_t *g, int ch, int gain, int lead, int body, int atmo)
+/* bq: Stufe in 1/BODY_Q, cw: Platz in 1/CARVE_Q (0 kein Abbau, CARVE_Q die ganze Anhebung weg) */
+static void gtr_tone(gtr_t *g, int ch, int gain, int lead, int bq_, int cw)
 {
     float c = (float)ch * 0.01f, gn = (float)gain * 0.01f;
-    const body_t *B = &BODY[body >= 0 && body < 3 ? body : 0];
+    body_t Bm;
+    const body_t *B = &Bm;
+    int i0 = bq_ / BODY_Q, nz;
+    if (i0 < 0) i0 = 0;
+    if (i0 > 2) i0 = 2;
+    {   float t = (float)(bq_ - i0 * BODY_Q) * (1.0f / BODY_Q);
+        const float *a = &BODY[i0].th0, *b = &BODY[i0 < 2 ? i0 + 1 : 2].th0;
+        float *m = &Bm.th0; int k;
+        if (t < 0.0f) t = 0.0f;
+        for (k = 0; k < 10; k++) m[k] = a[k] + (b[k] - a[k]) * t; }
+    nz = bq_ > 0;
 #if defined(EN_HOST) || defined(PLAT_HOST)
-    if (body == 3) B = &body_test;                  /* Hörvergleich: eine Stufe aus FROST_BODYDEF */
+    if (bq_ == 3 * BODY_Q) B = &body_test;          /* Hörvergleich: eine Stufe aus FROST_BODYDEF */
 #endif
     bq_set(&g->tight, HP, B->th0 - B->th1 * c, 0.6f, 0);
     bq_set(&g->mid_in, PK, 1000.0f, 0.7f, 6.0f - 2.0f * c);
@@ -422,7 +464,7 @@ static void gtr_tone(gtr_t *g, int ch, int gain, int lead, int body, int atmo)
     bq_set(&g->is2lp, LP, 7500.0f, 0.7f, 0);
     bq_set(&g->c_hp, HP, B->ch0 - B->ch1 * c, B->chq, 0);
     float lg = B->log0 + B->log1 * c;
-    if (body && atmo > tone_atmo_def && lg > 0.0f) lg -= body_carve * lg * (float)(atmo - tone_atmo_def) / (float)(100 - tone_atmo_def);
+    if (nz && cw > 0 && lg > 0.0f) lg -= body_carve * lg * (float)cw * (1.0f / CARVE_Q);
     bq_set(&g->c_lo, PK, B->lof, B->loq, lg);
     bq_set(&g->c_sc, PK, 420.0f, 0.8f, 1.0f - 8.0f * c);
     bq_set(&g->c_pk, PK, 3300.0f - 1300.0f * c, 1.1f, 7.0f - 4.0f * c);
@@ -895,10 +937,13 @@ enum { R_A, R_B, R_C, R_D, R_V0, R_N = R_V0 + 8 };   /* vier Riffs, dazu bis 8 V
 static riff_t riffs[R_N];
 /* tmul: Tempo des Teils in Prozent. v2: nel Riff-Durchläufe im Teil (Phrase), el das Fach je Durchlauf, intens 1..5,
  * trans der Übergang am Teilende, lmask die Durchläufe mit Lead, ig Takte nur Gitarre (Intro) */
-typedef struct { uint8_t type, bars, feel, riff, lead, tmul, nel, el[4], intens, trans, lmask, link, thin, fade, harm, slen; } part_t;
+typedef struct { uint8_t type, bars, feel, riff, lead, tmul, nel, el[4], intens, trans, lmask, link, thin, fade, harm, slen;
+                 uint8_t hrate, solo1, ldel, garp, gout, lsoft; } part_t;
 /* link: setzt den Teil davor fort; thin: die letzten 2 Takte ausgedünnt (vor dem Höhepunkt); fade: die Drums bauen am Ende
  * stufenweise ab (Schluss); harm: die rechte Gitarre in Terzen (Gegenstimme im Höhepunkt); slen: Länge der Pause beim Stopp
- * (SL_8, SL_4, SL_HALF) */
+ * (SL_8, SL_4, SL_HALF). Songformen 0.9: hrate: Rhythmusgitarren halb so schnell (eigene Rhythmik); solo1: nur die linke
+ * Gitarre; ldel: die Lead setzt einen Schlag später ein; garp: die Lead spielt das Arpeggio-Motiv dieses Fachs (+1); gout: die
+ * Gitarren schweigen, der Chor trägt (Outro) */
 #define MAXPARTS 16
 static part_t parts[MAXPARTS];
 static int nparts;
@@ -1075,6 +1120,7 @@ static void add_part_t(int type, int bars, int feel, int riff, int lead, int tmu
     p->lead = (uint8_t)lead; p->tmul = (uint8_t)tmul;
     p->nel = 1; p->el[0] = p->el[1] = p->el[2] = p->el[3] = (uint8_t)riff;      /* (v2: ein Durchlauf, ohne Phrase) */
     p->intens = 3; p->trans = TR_DIRECT; p->lmask = 0x0F; p->link = 0; p->thin = 0; p->fade = 0; p->harm = 0; p->slen = SL_8;
+    p->hrate = 0; p->solo1 = 0; p->ldel = 0; p->garp = 0; p->gout = 0; p->lsoft = 0;
 }
 static void add_part(int type, int bars, int feel, int riff, int lead) { add_part_t(type, bars, feel, riff, lead, 100); }
 /* Fläche und Chor je Stil: Tiefpass, Lage, wie viel Chor von selbst */
@@ -1662,6 +1708,168 @@ static int v2_ready(const part_t *p)      /* alle Riffs des Teils sind gebaut */
     for (k = 0; k < p->nel && k < 4; k++) if (p->el[k] >= V2_SPEC || riffs[p->el[k]].base == 0xFF) return 0;
     return 1;
 }
+/* ------------------------------------------------------------------ Songformen 0.9 (je Stil, nach den Hörstellen A3)
+ * Die Form von 0.8 bleibt für alte Favoriten (form_ver 0, gemerkt in fav.rsv[0]). Die Eingriffe kommen nach der Struktur
+ * von Generator v2 und ziehen aus einem eigenen Zufall: die Riffs bleiben Note für Note dieselben (Vergleich alt gegen neu).
+ * Jeder Eingriff ist ein Bit (Hörproben: FROST_FORMOPS), damit jede hörbare Änderung einzeln zuzuordnen ist. */
+static uint8_t form_ver = EN_FORM_NOW;
+#if defined(EN_HOST) || defined(PLAT_HOST)
+static int en_form_force = -1;          /* Hörproben: FROST_FORM=0/1 */
+static uint32_t form_ops = 0xFFFFFFFFu;  /* Hörproben: FROST_FORMOPS=Bits */
+#define FORM_OP(b) (form_ops >> (b) & 1u)
+#else
+#define FORM_OP(b) 1
+#endif
+static int part_ins(int at, const part_t *src)   /* einen Teil einfügen (vor at); -1: voll */
+{
+    int i;
+    if (nparts >= MAXPARTS || at < 0 || at > nparts) return -1;
+    for (i = nparts; i > at; i--) parts[i] = parts[i - 1];
+    parts[at] = *src; nparts++;
+    return at;
+}
+static int is_main(int t) { return t == PT_A || t == PT_B || t == PT_C || t == PT_CLIMAX; }
+static int first_of(int type, int riff, int from)   /* der erste Teil ab from (type < 0: jeder Typ; riff < 0: jedes Riff) */
+{
+    int i;
+    for (i = from; i < nparts; i++) if ((type < 0 || parts[i].type == type) && (riff < 0 || parts[i].riff == riff)) return i;
+    return -1;
+}
+static int last_climax(void)             /* der Beginn des letzten Höhepunkts (verbundene Höhepunkte zählen als einer) */
+{
+    int i;
+    for (i = nparts - 1; i >= 0; i--) if (parts[i].type == PT_CLIMAX) { while (i > 0 && parts[i - 1].type == PT_CLIMAX && parts[i].link) i--; return i; }
+    return -1;
+}
+static void quiet_part(part_t *q, int type, int riff_el, int bars, int intens)   /* ein ruhiger Teil ohne Drums, ein Durchlauf */
+{
+    int k;
+    q->type = (uint8_t)type; q->bars = (uint8_t)bars; q->feel = FE_NONE; q->nel = 1; q->lead = 0; q->intens = (uint8_t)intens;
+    q->trans = TR_DIRECT; q->link = 0; q->thin = 0; q->fade = 0; q->harm = 0; q->lmask = 0x0F; q->tmul = 100;
+    q->hrate = 0; q->solo1 = 0; q->ldel = 0; q->garp = 0; q->gout = 0; q->lsoft = 0;
+    for (k = 0; k < 4; k++) q->el[k] = (uint8_t)riff_el;
+}
+static void form_v09(uint32_t seed, int st)
+{
+    uint32_t fr = seed ^ 0xF0E09A11u;
+    int i, j, k;
+    fr ^= fr >> 16; fr *= 0x7FEB352Du; fr ^= fr >> 15; fr *= 0x846CA68Bu; fr ^= fr >> 16; fr |= 1u;
+    xr(&fr);
+    switch (st) {
+    case ST_RAW:
+        /* Riff B mit eigener Rhythmik: die Rhythmusgitarren halb so schnell (gegen den Tremolo-Puls von A) */
+        if (FORM_OP(0)) for (i = 0; i < nparts; i++) if (parts[i].type == PT_B) parts[i].hrate = 1;
+        /* das Anfangsriff gelegentlich nach dem Höhepunkt zurück, ohne Drums (ein Durchlauf, vor dem Outro) */
+        if (FORM_OP(1) && xr(&fr) % 100u < 50u) {
+            int c = last_climax(), a = first_of(PT_A, R_A, 0), e;
+            for (e = c; e >= 0 && e + 1 < nparts && parts[e + 1].type == PT_CLIMAX; e++) {}
+            if (c >= 0 && a >= 0 && e + 1 < nparts && parts[e + 1].type == PT_OUTRO) {
+                part_t q = parts[a]; int rb = v2_H[R_A].bars < 4 ? 8 : v2_H[R_A].bars;
+                quiet_part(&q, PT_BRIDGE, parts[a].el[0], rb, 2); q.riff = R_A;   /* (ein ruhiger Teil, kein Hauptteil) */
+                parts[e].trans = TR_DIRECT; parts[e].fade = 0;
+                part_ins(e + 1, &q);
+            }
+        }
+        break;
+    case ST_ATMO:
+        /* vor dem letzten Anstieg: 4 Takte Fläche und eine Gitarre, dann 4 Takte mit der zweiten, dann die schnellen Drums */
+        if (FORM_OP(0)) {
+            int c = last_climax(), s0;
+            while (c > 1 && parts[c].link) c--;               /* der letzte Anstieg beginnt, wo sein Bogen beginnt */
+            for (s0 = c; s0 < nparts && parts[s0].type != PT_OUTRO; s0++) if (parts[s0].feel == FE_BLAST) { c = s0; break; }   /* (Hörurteil 20.12.:
+                                                                 direkt vor dem Blast; Halftime davor setzt wie früher ein) */
+            if (c > 1 && nparts + 2 <= MAXPARTS && parts[c - 1].type != PT_INTRO) {
+                part_t q1 = parts[c], q2;
+                quiet_part(&q1, PT_BRIDGE, parts[c].el[0], 4, 2); q1.riff = parts[c].riff; q1.solo1 = 1;
+                q2 = q1; q2.solo1 = 0; q2.intens = 3;
+                parts[c - 1].thin = 0; parts[c - 1].trans = TR_DIRECT; parts[c].link = 0;
+                part_ins(c, &q2); part_ins(c, &q1);
+            }
+        }
+        break;
+    case ST_SYMPH: {
+        /* das Hauptthema nach der Bridge erst andeuten (ein Durchlauf, Halftime, ohne Lead); die volle Rückkehr erst im letzten
+         * Höhepunkt; das Outro gehört dem Chor (die Gitarren schweigen) */
+        int b = first_of(PT_BRIDGE, -1, 0), c = last_climax();
+        if (FORM_OP(0) && b >= 0) {
+            int a0 = first_of(PT_A, R_A, 0), h = -1;
+            for (i = b + 1; i < nparts && (c < 0 || i < c); i++) if (parts[i].riff == R_A && parts[i].type != PT_CLIMAX) {
+                if (h < 0) {                                  /* die Andeutung */
+                    int rb = v2_H[R_A].bars < 4 ? 4 : v2_H[R_A].bars;
+                    h = i; parts[i].nel = 1; parts[i].bars = (uint8_t)rb; parts[i].feel = FE_HALF; parts[i].lead = 0;
+                    parts[i].intens = 2; parts[i].link = 0;
+                    {   int v = a0 >= 0 ? parts[a0].el[0] : R_A;   /* die Andeutung: eine Variante von A (A'), wenn es eine gibt */
+                        if (a0 >= 0) for (k = 0; k < parts[a0].nel && k < 4; k++) if (parts[a0].el[k] != R_A) { v = parts[a0].el[k]; break; }
+                        for (k = 0; k < 4; k++) parts[i].el[k] = (uint8_t)v; }
+                } else {                                      /* weitere Rückkehr vor dem Höhepunkt: das Gegenthema (C) */
+                    int cc = first_of(-1, R_C, 0);
+                    if (cc >= 0) { parts[i].riff = R_C; for (k = 0; k < 4; k++) parts[i].el[k] = parts[cc].el[k]; }
+                }
+            }
+        }
+        if (FORM_OP(1)) for (i = 0; i < nparts; i++) if (parts[i].type == PT_OUTRO) parts[i].gout = 1;
+        break;
+    }
+    case ST_DSBM:
+        /* bei der Wiederkehr eines Riffs: die hohe melodische Antwort (Lead) einen Schlag später; die Pausen bleiben */
+        if (FORM_OP(0)) for (i = 1; i < nparts; i++) if (is_main(parts[i].type) && parts[i].lead) {   /* (nur wo die Lead spielt) */
+            for (j = 0; j < i; j++) if (is_main(parts[j].type) && parts[j].riff == parts[i].riff) { parts[i].ldel = 1; break; }
+        }
+        break;
+    case ST_GAZE: {
+        /* das Arpeggio-Motiv über den Wechsel zu langen Akkorden erhalten (die Lead spielt es weiter) und beim zweiten Aufbau
+         * unter dem Tremolo wieder aufgreifen */
+        int a = -1, n = 0;
+        for (k = 0; k < 4; k++) if (v2_kind[k] == RK_ARP) { a = k; break; }
+        if (a < 0) break;
+        {   /* die erste Bridge nach dem ersten Arpeggio: lange Akkorde, die Lead trägt das Motiv weiter */
+            int fa = first_of(-1, a, 0), br = fa >= 0 ? first_of(PT_BRIDGE, -1, fa + 1) : -1;
+            if (FORM_OP(0) && br > 0 && parts[br].riff != a) parts[br].garp = (uint8_t)(a + 1);
+            /* der zweite Aufbau (nach der Bridge): der erste steigende Hauptteil, das Motiv unter dem Tremolo */
+            if (FORM_OP(1) && br > 0) for (i = br + 1; i < nparts; i++)
+                if (is_main(parts[i].type) && parts[i].intens > parts[i - 1].intens && parts[i].riff != a) { parts[i].garp = (uint8_t)(a + 1); break; }
+            (void)n;
+        }
+        break;
+    }
+    case ST_ORTHO: {
+        /* ein einzelnes Stopp-Achtel vor der (letzten) Wiederkehr des dichten Riffs A (in gut zwei von drei Songs); es bleibt der
+         * einzige Stopp im Song, die Phrasen laufen durch */
+        if (FORM_OP(0) && xr(&fr) % 100u < 70u) {
+            int r = -1;
+            for (i = nparts - 1; i >= 2 && r < 0; i--)
+                if (parts[i].riff == R_A && is_main(parts[i].type) && parts[i - 1].riff != R_A && !parts[i].link && first_of(-1, R_A, 0) < i - 1) r = i;
+            if (r > 0 && parts[r - 1].feel != FE_NONE) {
+                for (i = 0; i < nparts; i++) if (parts[i].trans == TR_STOP) parts[i].trans = TR_DIRECT;   /* (ein einzelner Stopp im Song) */
+                parts[r - 1].trans = TR_STOP; parts[r - 1].slen = SL_8; parts[r - 1].thin = 0;
+            }
+        }
+        break;
+    }
+    case ST_NIGHT: {
+        /* vor der letzten Fläche (Outro) der Anfang der ersten Glockenmelodie (Riff A), leise, 4 Takte; die Gitarren schweigen,
+         * keine Drums, keine Akzente; danach klingt die Fläche frei aus (Hörurteil 20.12.) */
+        int o = nparts - 1, a = first_of(-1, R_A, 0);
+        if (a > 0 && !parts[a].lead) for (k = a; k < nparts; k++) if (parts[k].riff == R_A && parts[k].lead) { a = k; break; }
+        if (FORM_OP(0) && o > 1 && a > 0 && parts[o].type == PT_OUTRO) {
+            part_t q = parts[a];
+            quiet_part(&q, PT_BRIDGE, R_A, 4, 1); q.riff = R_A; q.lead = 1; q.lmask = 0x0F; q.gout = 1; q.lsoft = 1;
+            parts[o - 1].trans = TR_DIRECT;
+            part_ins(o, &q);
+        }
+        break;
+    }
+    default: break;
+    }
+    /* Stopp-Achtel sparsam (alle Stile): höchstens eins je Song; die übrigen werden Viertel oder fallen weg (der Fluss läuft) */
+    if (FORM_OP(7)) {
+        int seen = 0;
+        for (i = 0; i < nparts; i++) if (parts[i].trans == TR_STOP && parts[i].slen == SL_8 && seen++) {
+            if (xr(&fr) & 1u) parts[i].slen = SL_4; else parts[i].trans = TR_DIRECT;
+        }
+    }
+}
+
 static void compose_v2(uint32_t seed)
 {
     const style_tab_t *T = &STAB[st_now()];
@@ -1813,6 +2021,10 @@ static void compose_v2(uint32_t seed)
             parts[i].slen = (uint8_t)(r < w[0] ? SL_8 : r < (uint32_t)w[0] + w[1] ? SL_4 : SL_HALF);
         }
     }
+#if defined(EN_HOST) || defined(PLAT_HOST)
+    if (en_form_force >= 0) form_ver = (uint8_t)en_form_force;
+#endif
+    if (form_ver >= 1) form_v09(seed, st);                  /* 0.9: die Songform je Stil (alte Favoriten: wie bis 0.8) */
     /* der Inhalt entsteht danach in Schritten (v2_work_one): erst die Riffs in der Reihenfolge ihres Einsatzes, dann die
      * Varianten. Eigene Riffs (Rekorder) ersetzen A oder C. */
     v2_diss = ((float)T->diss + (float)T->diss_chaos * chaos) * 0.01f;
@@ -1943,15 +2155,11 @@ static void vsp_quiet(int ticks)                          /* Pegel auf null, For
 }
 /* Vocal-Ebene (Seite VOCALS): eine Stimme singt in den Hauptteilen (A, B, C, Höhepunkt) wie ein Sänger. Jede Zeile
  * beginnt auf der Eins eines geraden Takts (Plätze zu 2 Takten); Intro, Bridge und Outro bleiben instrumental.
- * P_VMODE: Aus, Whisper (spricht Zeilen), Growl (Silben), Wechsel (je Teil). P_VDENS: welche Plätze singen.
+ * P_VMODE: Aus, Whisper (spricht Zeilen; bis 0.8 auch Growl und Wechsel). P_VDENS: welche Plätze singen.
  * P_VRATE: Sprechtempo (Sync: ein Laut je 16tel des Songs, bei langsamen Songs je 32tel; sonst 50/100/150 % von 95 ms).
  * P_VTEXT: nur der Titel, Titel und neue Zeilen aus seinen Wörtern, nur neue Zeilen. */
 void en_vocals(int on) { en_set(P_VMODE, on ? 1 : 0); }
-static int vox_layer_voice(void)          /* die Stimme der Vocal-Ebene jetzt: FX_WHISPER oder FX_GROWL */
-{
-    int m = par[P_VMODE];
-    return m == 2 || (m == 3 && (part_i & 1)) ? FX_GROWL : FX_WHISPER;
-}
+static int vox_layer_voice(void) { return FX_WHISPER; }   /* die Stimme der Vocal-Ebene (bis 0.8 auch Growl, Wechsel je Teil) */
 static void vox_line(char *b, int n)
 {
     #define VR(a) a[(int)(vtrand() * (float)(sizeof a / sizeof a[0])) % (int)(sizeof a / sizeof a[0])]
@@ -2103,13 +2311,14 @@ static float lim_g = 1.0f;
 static uint32_t sample_n;
 static float sleep_fade = 1.0f;
 
-static int low_root(void)                /* der tiefe Grundton (MIDI): die tiefste Lage der Tonart auf der Gitarre */
+int en_low_note(int tuning, int pc)
 {
     static const int TUNE_LOW[4] = {40, 38, 36, 35};
-    int lo = TUNE_LOW[par[P_TUNING] & 3], r = lo;
-    while ((r % 12) != ((par[P_ROOT] + key_off) % 12)) r++;
+    int r = TUNE_LOW[tuning & 3];
+    while ((r % 12) != ((pc % 12 + 12) % 12)) r++;
     return r;
 }
+static int low_root(void) { return en_low_note(par[P_TUNING], par[P_ROOT] + key_off); }   /* der tiefe Grundton (MIDI): die tiefste Lage der Tonart */
 static const part_t *cur_part(void) { return &parts[part_i < nparts ? part_i : 0]; }
 static const riff_t *riff_cur = &riffs[0];   /* v2: das Riff des Durchlaufs jetzt (je Takt bestimmt) */
 static int el_part = -1;                 /* v2: der Teil, für den riff_cur bestimmt ist */
@@ -2298,7 +2507,7 @@ static gev_t *gev_new(int which, int kind)
 /* Akzente (0.8): Betonung je Anschlag aus der Lage im Takt und in der Phrase, ohne Zufall (die Songs bleiben gleich).
  * Im Takt: Eins > Zählzeiten > Achtel > 16tel. Über 4 Takte ein Bogen: Ankunft auf der Eins, zwei Takte ruhiger, im vierten
  * ein Anlauf zur nächsten Phrase (alle 8 Takte länger). In jeder zweiten Phrase spielt der dritte Takt versetzte Gruppen
- * (3+3+2 oder 3+3+3+3+4, je Song aus dem Seed; die Eins bleibt gemeinsam). acc_depth 0 aus, 1 deutlich (je Stil: ST_ACC). */
+ * (3+3+2 oder 3+3+3+3+4, je Song aus dem Seed; die Eins bleibt gemeinsam). acc_depth 0 aus, 1 deutlich (P_ACCENT: 0, 0,3, 0,6; bis 0.8 je Stil ST_ACC). */
 static float acc_depth;
 static uint8_t acc_group, acc_grpmode;     /* Muster des Songs (aus dem Seed); wie oft: ST_ACCGRP */
 #if defined(EN_HOST) || defined(PLAT_HOST)
@@ -2515,7 +2724,6 @@ static void song_start(uint32_t seed)
     vox.trng = seed_now * 1664525u + 0x5EEDu;     /* und dieselben Whisper-Zeilen (bis 0.7: abhängig vom Song davor) */
     if (auto_fx_i >= 0) { fx_set(auto_fx_i, 0); auto_fx_i = -1; }   /* nichts vom Song davor läuft weiter (Stimme, Auto-FX) */
     if (fx_on & 1u << FX_WHISPER) fx_set(FX_WHISPER, 0);
-    if (fx_on & 1u << FX_GROWL) fx_set(FX_GROWL, 0);
     vox.speak = 0; vox.left = 0; auto_fx_pend = -1; auto_fx_next = 4.0f;
     en_st.vox_text[0] = 0;                        /* die Zeile des Songs davor verschwindet (bis 0.8 stand sie bis zur ersten neuen) */
     if (!nheld) en_st.keys_own = 0;               /* keine Taste gehalten: der neue Song gehört gleich dem Generator */
@@ -2524,7 +2732,7 @@ static void song_start(uint32_t seed)
     part_i = 0; bar_i = 0; step_i = 0; step_abs = -1; step_phase = 0.0f; part_start = 0;
     blen_now = riff_blen(cur_riff());
     song_no++;
-    en_st.seed = seed_now; en_st.song_no = song_no;
+    en_st.seed = seed_now; en_st.song_no = song_no; en_st.form = form_ver;
     tl_hash[tl_i] = title_hash(seed_now, par[P_STYLE] % EN_NSTYLES); tl_i = (uint8_t)((tl_i + 1) % TL_N);   /* (auch Favoriten zählen als gehört) */
     int i;
     en_st.nparts = (uint8_t)nparts;
@@ -2568,12 +2776,25 @@ static void song_end(void)
         do k = MOD[(int)(frand() * 5.0f) % 5]; while (k == key_off);
         key_off = k;
     }
+    form_ver = EN_FORM_NOW;                               /* (der nächste Song: die Form von heute, auch nach einem alten Favoriten) */
     song_start(0);
     step_abs = 0;                                          /* (wir sind schon auf der Eins des neuen Songs) */
 }
 
+/* Auto-FX wählt mit einem Zufallswert aus der Liste des Pools (P_POOL). All: die Liste von 0.8, der Platz von Growl ist
+ * Whisper (so bleibt jede andere Wahl wie in 0.8). Band: was die Band spielt (nie eine Stimme). Sound: Klang, Raum, Stimmen. */
 static const uint8_t FX_AUTO[] = {FX_FEEDBACK, FX_SLIDE, FX_FILL, FX_CYMWALL, FX_BELL, FX_REVERSE,   /* (Scream: abgeschaltet) */
-                                  FX_GROWL, FX_WHISPER, FX_CHOIR, FX_STORM, FX_TOMS, FX_DIVE};
+                                  FX_WHISPER, FX_WHISPER, FX_CHOIR, FX_STORM, FX_TOMS, FX_DIVE};
+static const uint8_t FX_AUTO_BAND[] = {FX_FEEDBACK, FX_SLIDE, FX_FILL, FX_CYMWALL, FX_TOMS, FX_DIVE};
+static const uint8_t FX_AUTO_SOUND[] = {FX_BELL, FX_REVERSE, FX_WHISPER, FX_CHOIR, FX_STORM};
+static int pool_ok(int i)                 /* gehört der Effekt zum Auto pool, der jetzt gilt? */
+{
+    const uint8_t *L = par[P_POOL] == 1 ? FX_AUTO_BAND : FX_AUTO_SOUND;
+    int n = par[P_POOL] == 1 ? (int)sizeof FX_AUTO_BAND : (int)sizeof FX_AUTO_SOUND, k;
+    if (par[P_POOL] == 0) return 1;
+    for (k = 0; k < n; k++) if (L[k] == i) return 1;
+    return 0;
+}
 
 static float auto_fx_wait;
 static const vox_place_t *vox_place(int i)
@@ -2594,6 +2815,9 @@ static void fx_auto_start(int i)                          /* ein Auto-Effekt: wi
 static void fx_auto(float dt)
 {
     float a = (float)par[P_FXAUTO] * 0.01f;
+    /* der Pool wurde umgeschaltet: was Auto-FX nicht mehr darf, endet oder startet nicht (von Hand gespielte Effekte bleiben) */
+    if (auto_fx_pend >= 0 && !pool_ok(auto_fx_pend)) auto_fx_pend = -1;
+    if (auto_fx_i >= 0 && !pool_ok(auto_fx_i)) { fx_set(auto_fx_i, 0); auto_fx_i = -1; }
     if (auto_fx_i >= 0) {
         auto_fx_left -= dt;
         if (auto_fx_left <= 0.0f) { fx_set(auto_fx_i, 0); auto_fx_i = -1; }
@@ -2606,7 +2830,7 @@ static void fx_auto(float dt)
         if (!playing || a <= 0.0f || auto_fx_wait <= 0.0f || (fx_on & 1u << auto_fx_pend)) auto_fx_pend = -1;
         else if (step_i == 0 && (vp->types & 1u << p->type) && p->intens >= vp->imin && p->intens <= vp->imax) {
             int i = auto_fx_pend; auto_fx_pend = -1;
-            if (!((i == FX_SCREAM || i == FX_GROWL || i == FX_WHISPER) && (vox.kind || par[P_VMODE] == 0))) fx_auto_start(i);
+            if (!(i == FX_WHISPER && (vox.kind || par[P_VMODE] != 0)) && pool_ok(i)) fx_auto_start(i);   /* (vor dem Start erneut geprüft) */
         }
         return;
     }
@@ -2614,11 +2838,13 @@ static void fx_auto(float dt)
     auto_fx_next -= dt * a;
     if (auto_fx_next > 0.0f) return;
     auto_fx_next = 6.0f + 20.0f * frand();
-    int i = FX_AUTO[(int)(frand() * (float)sizeof FX_AUTO) % (int)sizeof FX_AUTO];
+    const uint8_t *L = par[P_POOL] == 1 ? FX_AUTO_BAND : par[P_POOL] == 2 ? FX_AUTO_SOUND : FX_AUTO;
+    int nl = par[P_POOL] == 1 ? (int)sizeof FX_AUTO_BAND : par[P_POOL] == 2 ? (int)sizeof FX_AUTO_SOUND : (int)sizeof FX_AUTO;
+    int i = L[(int)(frand() * (float)nl) % nl];
     if (fx_on & 1u << i) return;
-    if (i == FX_SCREAM || i == FX_GROWL || i == FX_WHISPER) { if (vox.kind) return; }
-    if (cpu_pct > 80 && (i == FX_SCREAM || i == FX_GROWL || i == FX_CHOIR)) return;
-    if ((vox_layer || par[P_VMODE] == 0) && (i == FX_WHISPER || i == FX_GROWL)) return;   /* (die Vocal-Ebene singt schon; Vocals Off: keine Stimme von selbst, bis 20.12. kam sie trotzdem) */
+    if (i == FX_WHISPER && vox.kind) return;
+    if (cpu_pct > 80 && i == FX_CHOIR) return;
+    if (par[P_VMODE] != 0 && i == FX_WHISPER) return;     /* die Vocal-Ebene ist an: kein zusätzlicher Whisper; aus: Auto-FX darf flüstern (0.9) */
     if (vox_place(i)) { auto_fx_pend = i; auto_fx_wait = 30.0f; return; }   /* Stimmen nur, wo sie im Song hingehören */
     fx_auto_start(i);
 }
@@ -2626,9 +2852,9 @@ static void fx_auto(float dt)
 static void fx_set(int i, int on)
 {
     if (i < 0 || i >= EN_NFX) return;
-    if (i == FX_SCREAM && on) return;                     /* Scream ist abgeschaltet (19.12.): Klang und Code bleiben */
+    if ((i == FX_SCREAM || i == FX_GROWL) && on) return;   /* Scream ist abgeschaltet (19.12.), Growl gestrichen (0.9) */
     if (on) {
-        if (cpu_pct > 88 && (i == FX_SCREAM || i == FX_GROWL || i == FX_WHISPER || i == FX_CHOIR)) { en_st.sheds++; return; }
+        if (cpu_pct > 88 && (i == FX_WHISPER || i == FX_CHOIR)) { en_st.sheds++; return; }
         fx_on |= 1u << i; fx_t[i] = 0.0f;
         int lo = low_root();
         switch (i) {
@@ -2645,7 +2871,6 @@ static void fx_set(int i, int on)
             break;
         }
         case FX_SCREAM: vox_start(FX_SCREAM, (float)(lo + VX_SCREAM_NOTE)); break;
-        case FX_GROWL: vox_start(FX_GROWL, (float)(lo + 5)); break;
         case FX_WHISPER: vox_start(FX_WHISPER, (float)(lo + 24)); break;
         case FX_CHOIR: choir.tgt = 1.0f; break;
         case FX_BELL: bell_lead = 0; bell_trig((float)(lo + 24)); break;
@@ -2683,7 +2908,7 @@ static void do_cmds(void)
                 bass.amp = 0.0f;
             }
             break;
-        case C_NEW: key_off = 0; song_start(new_seed); break;
+        case C_NEW: key_off = 0; form_ver = new_form_req; song_start(new_seed); break;
         case C_NEXT: next_req = 1; break;
         case C_PREQ: part_req = (int)a; break;
         case C_BANN: bann = (int)a; break;
@@ -2746,6 +2971,7 @@ static int do_switch(void)                 /* 1: ein neuer Song, 0: nur neue Har
         return 0;
     }
     key_off = 0;
+    form_ver = EN_FORM_NOW;                               /* (der nächste Song: die Form von heute, auch nach einem alten Favoriten) */
     song_start(0);
     step_abs = 0;                                          /* (wir sind schon auf der Eins des neuen Songs) */
     return 1;
@@ -2879,7 +3105,8 @@ static void on_step(void)
         pad.tgt = playing ? a * want : 0.0f;
         {                                                 /* der Chor von selbst: wo der Stil ihn will */
             float cw = choir_style * a;
-            if (p->type == PT_INTRO || p->type == PT_OUTRO) cw *= 0.6f;
+            if (p->gout && p->type == PT_OUTRO) cw = (cw > 0.5f * a ? cw : 0.5f * a) * 1.4f;   /* 0.9: das Outro gehört dem Chor (Symphonic) */
+            else if (p->type == PT_INTRO || p->type == PT_OUTRO) cw *= 0.6f;
             else if (p->type == PT_A || p->type == PT_C) cw *= par[P_STYLE] == ST_NIGHT ? 0.8f : 0.0f;
             choir_auto = playing ? cw : 0.0f;
         }
@@ -2917,6 +3144,10 @@ static void on_step(void)
         en_st.blen = (uint8_t)bl; en_st.meter = (uint8_t)(R->meter & 3);
     }
     rate_now = trem_rate(); ring_now = part_ring();
+    if (par[P_CLICK] && rec_state && playing) {           /* Click (0.9): nur beim Aufnehmen und beim Warten auf die Eins, die Eins betont */
+        int m = en_st.meter, bl2 = m == 2 ? 6 : m == 3 ? 2 : 4;
+        if (step_i % bl2 == 0) { click_env = step_i == 0 ? 1.0f : 0.55f; click_inc = (step_i == 0 ? 2000.0f : 1500.0f) / SR; click_ph = 0.0f; }
+    }
     en_st.steps++;
 }
 
@@ -2941,7 +3172,7 @@ static void guitars_pick(void)
     int ring = ring_now;
     int keys = en_st.keys_own && nheld && par[P_KEYS] == KEYS_HOLD;
     int tr = tr_now();                                    /* Übergang im letzten Takt */
-    if (cur_riff()->half) rate *= 0.5f;                   /* Variante mit halbem Rhythmus */
+    if (cur_riff()->half || cur_part()->hrate) rate *= 0.5f;   /* Variante mit halbem Rhythmus; 0.9: Riff B mit eigener Rhythmik (Raw) */
     if (keys) { rate = (float)(0.5f * (float)(1 << (par[P_KRATE] & 3))); if ((par[P_KRATE] & 3) == 2) rate = 1.5f; ring = 0; }
     (void)sps;
     for (k = 0; k < 3; k++) {
@@ -2974,7 +3205,26 @@ static void guitars_pick(void)
                 pick_gtr(2, notes, 0, pi);
                 continue;
             }
+            if (cur_part()->garp && par[P_LEAD] > 0) {    /* 0.9: die Lead spielt das Arpeggio-Motiv weiter (Blackgaze; Lead 0: nicht; Pegel und OCT wie die Lead) */
+                const riff_t *A = &riffs[(cur_part()->garp - 1) & 3];
+                int La = A->bars * riff_blen(A), ra;
+                if (La > 0 && A->kind == RK_ARP) {
+                    ra = (step - part_start) % La; if (ra < 0) ra += La;
+                    if (A->ring[ra] && step != arp_last[2]) {
+                        int lo = low_root(), top = -1, q;
+                        for (q = 0; q < 3; q++) if (A->n[ra][q] >= 0 && A->n[ra][q] > top) top = A->n[ra][q];
+                        arp_last[2] = step;
+                        if (top >= 0) { notes[0] = (int8_t)(lo + A->lo_off + top + 12 + 12 * par[P_LOCT]); notes[1] = notes[2] = -1; pick_gtr(2, notes, 1, pi); }
+                    }
+                    continue;
+                }
+            }
             if (!cur_part()->lead || cur_part()->type == PT_INTRO) { if (g->cur[0] >= 0) mute_gtr(2, 0.985f); continue; }
+            if (cur_part()->ldel) {                       /* 0.9: die Antwort einen Schlag später (DSBM), die Pausen bleiben */
+                int d = (cur_riff()->meter & 3) == M_68 ? 6 : 4;
+                if (step - part_start < d) { if (g->cur[0] >= 0) mute_gtr(2, 0.985f); continue; }
+                step -= d;
+            }
             if ((!(cur_part()->lmask >> en_st.el_i & 1u) || tr == TR_FB ||
                            (tr == TR_STOP && stop_quiet(riff_ix(step) % riff_blen(cur_riff()), riff_blen(cur_riff()))))) {
                 if (g->cur[0] >= 0) mute_gtr(2, tr == TR_STOP && !STAB[st_now()].stop_ring ? 0.9f : 0.985f);   /* v2: die Lead spielt nur ganze Phrasen */
@@ -3012,7 +3262,9 @@ static void guitars_pick(void)
                 if (g->cur[0] >= 0) mute_gtr(k, STAB[st_now()].stop_ring ? 0.99f : 0.9f);
                 continue;
             }
-            if ((p->type == PT_INTRO && k == 1 && bar_i < p->bars / 2) || tr == TR_FB || (p->thin && k == 1 && bar_i >= p->bars - 2))
+            if ((p->type == PT_INTRO && k == 1 && bar_i < p->bars / 2) || tr == TR_FB || (p->thin && k == 1 && bar_i >= p->bars - 2) ||
+                (p->solo1 && k == 1) || (p->gout && (p->type != PT_OUTRO || par[P_ATMO] >= 25)))   /* (0.9: nur eine Gitarre; das Outro dem Chor,
+                                                                 außer bei kaum Fläche und Chor: ATMO unter 25, sonst bliebe es still) */
                 { if (g->cur[0] >= 0) mute_gtr(k, 0.9f); continue; }
         }
         const riff_t *R = cur_riff();
@@ -3046,12 +3298,18 @@ void en_init(void)
     en_style_recipe(ST_RAW, (int16_t *)par);
     for (i = 0; i < P_NPARAMS; i++) par_ui[i] = par[i];
     noise_init();                                 /* gleich hier: sonst zieht sie 4096 Zufallszahlen erst im ersten Song (0.8) */
+    body_now = -1.0f; carve_chw = 0.0f; carve_def_sty = -1; click_env = 0.0f;   /* (0.9: gleitende Regelung, Click) */
+    tone_char = tone_gain = tone_body = tone_carve = tone_sty = -1;
 #if defined(EN_HOST) || defined(PLAT_HOST)
-    { const char *e;                              /* Hörvergleich im Simulator: FROST_BODY, FROST_HOLD (0..2), FROST_ACC (0..1,2) */
-      if ((e = getenv("FROST_BODY"))) en_body_force = atoi(e);
-      if ((e = getenv("FROST_HOLD"))) en_hold_force = atoi(e);
+    { const char *e;                              /* Hörvergleich im Simulator: FROST_BODY, FROST_HOLD (0..2, auch 0,5), FROST_ACC (0..1,2), FROST_MUTE */
+      if ((e = getenv("FROST_BODY"))) en_body_force = (float)atof(e);
+      if ((e = getenv("FROST_HOLD"))) en_hold_force = (float)atof(e);
       if ((e = getenv("FROST_ACC"))) en_acc_force = (float)atof(e);
       if ((e = getenv("FROST_CARVE"))) body_carve = (float)atof(e);
+      if ((e = getenv("FROST_MUTE"))) en_solo_off = (unsigned)atoi(e);
+      if ((e = getenv("FROST_NOGLIDE"))) en_noglide = atoi(e);
+      if ((e = getenv("FROST_FORM"))) en_form_force = atoi(e);
+      if ((e = getenv("FROST_FORMOPS"))) form_ops = (uint32_t)strtoul(e, 0, 0);
       if ((e = getenv("FROST_BODYDEF"))) { float *f = &body_test.th0; int k; for (k = 0; k < 10 && *e; k++) { f[k] = (float)atof(e); while (*e && *e != ',') e++; if (*e) e++; } } }
 #endif
     for (i = 0; i < 3; i++) {
@@ -3174,20 +3432,35 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     /* Klangfarbe der Gitarren bei Änderung */
     int sty = par[P_STYLE] % EN_NSTYLES;
     int held = ring_now || cur_riff()->kind == RK_ARP || cur_part()->type == PT_OUTRO;   /* gehaltene Akkorde: eigene Stufe */
-    int body = held ? ST_BODY_HOLD[sty] : ST_BODY[sty];
-    acc_depth = (float)ST_ACC[sty] * 0.01f; acc_grpmode = ST_ACCGRP[sty];
+    float body = (float)(held ? ST_BODY_HOLD[sty] : ST_BODY[sty]) * 0.1f;   /* (in Zehnteln: 5 = AB) */
+    int speaker = par[P_SPEAKER] == 2 || (par[P_SPEAKER] == 0 && !headphones);
+    acc_depth = par[P_ACCENT] == 2 ? 0.6f : par[P_ACCENT] == 1 ? 0.3f : 0.0f; acc_grpmode = ST_ACCGRP[sty];   /* (Off, Light, On; bis 0.8 ST_ACC) */
 #if defined(EN_HOST) || defined(PLAT_HOST)
-    if (en_body_force >= 0) body = en_body_force;
-    if (en_hold_force >= 0 && held) body = en_hold_force;
+    if (en_body_force >= 0.0f) body = en_body_force;
+    if (en_hold_force >= 0.0f && held) body = en_hold_force;
     if (en_acc_force >= 0.0f) acc_depth = en_acc_force;
 #endif
-    static float chw;                                     /* der Mönchschor (Effekt) bekommt denselben Platz wie ATMO 100, gleitend */
-    chw += (((fx_on & 1u << FX_CHOIR) ? 1.0f : 0.0f) - chw) * 0.05f;
-    int atmo_eff = par[P_ATMO] + (int)((float)(100 - par[P_ATMO]) * (float)(int)(chw * 10.0f + 0.5f) * 0.1f);
-    if (tone_char != par[P_CHAR] || tone_gain != par[P_GAIN] || tone_body != body || tone_atmo != atmo_eff) {
-        tone_char = par[P_CHAR]; tone_gain = par[P_GAIN]; tone_body = body; tone_atmo = atmo_eff;
-        { int16_t rc[P_NPARAMS]; en_style_recipe(sty, rc); tone_atmo_def = rc[P_ATMO] < 100 ? rc[P_ATMO] : 99; }
-        for (k = 0; k < 3; k++) gtr_tone(&gtr[k], tone_char, tone_gain, k == 2, tone_body, tone_atmo);
+    if (speaker && body > 1.0f) body = 1.0f;              /* Lautsprecher: höchstens B (Audit 0.8 P1-1: der Körper drückte den Limiter) */
+#if defined(EN_HOST) || defined(PLAT_HOST)
+    if (en_noglide) body_now = body;                      /* Vergleich: Sprung wie bis 0.8 */
+#endif
+    if (body_now < 0.0f || body >= 3.0f) body_now = body; /* gleiten: eine ganze Stufe in 0,25 s */
+    else { float d = body - body_now, mx = dt * 4.0f; body_now += d > mx ? mx : d < -mx ? -mx : d; }
+    if (carve_def_sty != sty) { int16_t rc[P_NPARAMS]; en_style_recipe(sty, rc); carve_def = rc[P_ATMO]; carve_def_sty = sty; }
+    {   /* Platz für den Mönchschor: sein wirksamer Pegel (Hüllkurve x FX-Pegel, voll ab dem Standard 70); FX 0 = kein Platz */
+        float w = (fx_on & 1u << FX_CHOIR) ? choir.amp * (float)par[P_FXLVL] * (1.0f / 70.0f) : 0.0f;
+        carve_chw += ((w > 1.0f ? 1.0f : w) - carve_chw) * 0.05f; }
+    int cw = 0;
+    if (carve_def < 90) {                                 /* nur oberhalb des Stil-Standards, weich (smoothstep) bis ATMO 100 */
+        float x = par[P_ATMO] > carve_def ? (float)(par[P_ATMO] - carve_def) / (float)(100 - carve_def) : 0.0f;
+        x = x * x * (3.0f - 2.0f * x);
+        x += (1.0f - x) * carve_chw;
+        cw = (int)(x * CARVE_Q + 0.5f);
+    }
+    int bq_ = (int)(body_now * BODY_Q + 0.5f);
+    if (tone_char != par[P_CHAR] || tone_gain != par[P_GAIN] || tone_body != bq_ || tone_carve != cw || tone_sty != sty) {
+        tone_char = par[P_CHAR]; tone_gain = par[P_GAIN]; tone_body = bq_; tone_carve = cw; tone_sty = sty;
+        for (k = 0; k < 3; k++) gtr_tone(&gtr[k], tone_char, tone_gain, k == 2, tone_body, tone_carve);
     }
     rev_fb = 0.78f + 0.17f * (float)par[P_SIZE] * 0.01f;
     float rev_norm = (1.0f - rev_fb) * 6.0f * 0.28f;
@@ -3210,15 +3483,15 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
         int was = vox_layer;
         vox_layer = par[P_VMODE] != 0 && playing;
         if (vox_layer) {
-            int v = vox_layer_voice(), o = v == FX_WHISPER ? FX_GROWL : FX_WHISPER, want = vox_layer_part();
-            if ((fx_on & 1u << o) && !vox.speak && step_i == 0) fx_set(o, 0);          /* (Wechsel: die andere Stimme hört auf) */
-            if (want && !(fx_on & 1u << v) && !(fx_on & 1u << o) && step_i == 0 && bar_i % 2 == 0 && vox_layer_slot()) fx_set(v, 1);
+            int v = vox_layer_voice(), want = vox_layer_part();
+            if (want && !(fx_on & 1u << v) && step_i == 0 && bar_i % 2 == 0 && vox_layer_slot()) fx_set(v, 1);
             else if (!want && (fx_on & 1u << v) && !vox.speak) fx_set(v, 0);
-        } else if (was) { fx_set(FX_WHISPER, 0); fx_set(FX_GROWL, 0); }
+        } else if (was) fx_set(FX_WHISPER, 0);
     }
     /* Pegel */
     float glvl = (float)par[P_GLVL] * 0.01f * 0.42f, glvl2 = (float)par[P_GLVL2] * 0.01f * 0.42f, llvl = (float)par[P_LLVL] * 0.01f * 0.30f;
     float mp[8] = {0, 0, 0, 0, 0, 0, 0, 0};             /* Mixer: Spitzen je Kanal in diesem Block */
+    float bell_lk = llvl * 3.0f * (cur_part()->lsoft ? 0.55f : 1.0f);   /* (die Glocke als Lead; 0.9: leise Wiederkehr in Nightwatch) */
     float blvl = (float)par[P_BLVL] * 0.01f * 0.6f, dlvl = (float)par[P_DLVL] * 0.01f * 2.3f;
     float kv = (float)par[P_KVLT] * 0.01f;
     float drums_g = dlvl * (1.0f - 0.35f * kv);
@@ -3226,9 +3499,9 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     float revs = (float)par[P_REV] * 0.01f;
     float fxl = (float)par[P_FXLVL] * 0.01f, voxl = (float)par[P_VOX] * 0.01f * 0.7f;   /* (Vocals unabhängig vom FX-Pegel; 0,7 = bisheriger Pegel bei FX 70) */
     float fxrev = (float)par[P_FXREV] * 0.01f;
-    int speaker = par[P_SPEAKER] == 2 || (par[P_SPEAKER] == 0 && !headphones);
     float ceiling = speaker ? 0.5f : 0.95f;
     float gain = (float)gain_q12 * (1.0f / 4096.0f) * 8300000.0f;
+    float ogain = gain * (par[P_OUTLVL] == 2 ? 0.25119f : par[P_OUTLVL] == 1 ? 0.50119f : 1.0f);
     float qstep = kv > 0.05f ? fm_exp2f(-(16.0f - 7.0f * kv)) * 2.0f : 0.0f;
     float sat_dr = 1.0f + 2.0f * (kv - 0.5f), sat_inv = 1.0f / sat_dr;     /* (die Divisionen einmal je Block) */
     float lvl_acc = en_st.out_level;
@@ -3291,9 +3564,13 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
         float cr = metal_tick(&crash) * ((fx_on & 1u << FX_CYMWALL) ? 1.1f : 0.22f), tm = tom_tick() * 0.5f;
         float bs = bass_tick() * blvl;
         float pa = pad_tick() * 0.6f * gg, wi = wind_tick() * 0.7f;
-        float bl = bell_tick() * 0.7f * (bell_lead ? llvl * 3.0f : fxl), vx = vox_tick() * voxl, vxr = vox.r * voxl;
+        float bl = bell_tick() * 0.7f * (bell_lead ? bell_lk : fxl), vx = vox_tick() * voxl, vxr = vox.r * voxl;
         float chg = (fx_on & 1u << FX_CHOIR) ? 2.4f * fxl : 1.1f, ch = choir_tick() * chg, chr = choir.r * chg;
         float dr = (kk * 0.55f + sn * 0.42f + rd + ht + tm) * drums_g;
+#if defined(EN_HOST) || defined(PLAT_HOST)
+        if (en_solo_off) { dr *= SOLO_K(1); cr *= SOLO_K(1); sn *= SOLO_K(1); tm *= SOLO_K(1); bs *= SOLO_K(2); pa *= SOLO_K(4); wi *= SOLO_K(4);
+                           ch *= SOLO_K(8); chr *= SOLO_K(8); vx *= SOLO_K(16); vxr *= SOLO_K(16); bl *= SOLO_K(32); }
+#endif
         if ((i & 7) == 0) {                               /* (Pegelanzeige: jedes 8. Sample genügt) */
             float a;
             a = fm_fabsf(dr + cr * 0.5f * drums_g); if (a > mp[0]) mp[0] = a;
@@ -3305,8 +3582,10 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
                 a = fm_fabsf((bell_lead ? 0.0f : bl) + (chfx ? ch : 0.0f)); if (a > mp[7]) mp[7] = a;
             }
         }
-        bL[i] = dr + cr * 0.6f * drums_g + bs + pa * 0.8f + wi * 0.7f + bl * 0.6f + vx + ch;
-        bR[i] = dr + cr * 0.4f * drums_g + bs + pa * 0.6f + wi * 0.9f + bl * 0.4f + vxr + chr;
+        float ck = 0.0f;
+        if (click_env > 1e-4f) { click_ph += click_inc; if (click_ph >= 1.0f) click_ph -= 1.0f; ck = fm_sinf(TWO_PI * click_ph) * click_env * 0.35f; click_env *= 0.9965f; }
+        bL[i] = dr + cr * 0.6f * drums_g + bs + pa * 0.8f + wi * 0.7f + bl * 0.6f + vx + ch + ck;
+        bR[i] = dr + cr * 0.4f * drums_g + bs + pa * 0.6f + wi * 0.9f + bl * 0.4f + vxr + chr + ck;
         bS[i] = (sn * 0.42f + cr + tm) * 0.5f * drums_g * revs + pa * 0.5f + wi * 0.2f + (bl + 0.5f * (vx + vxr + ch + chr)) * (0.2f + fxrev);
     }
     gmute[cb] = (uint8_t)((fx_on & 1u << FX_MUTE) != 0);
@@ -3321,7 +3600,7 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     const float *qL = pL[pb], *qR = pR[pb], *qS = pS[pb], *qG = pG[pb];
     float frz = revs + ((fx_on & 1u << FX_FREEZE) ? 0.6f : 0.0f);
     for (i = 0; i < n; i++) {
-        float gg = qG[i], gL = gbuf[0][i] * gg, gR = gbuf[1][i] * gg, gD = gbuf[2][i];
+        float gg = qG[i], gL = gbuf[0][i] * gg * SOLO_K(64), gR = gbuf[1][i] * gg * SOLO_K(64), gD = gbuf[2][i] * SOLO_K(128);
         float L = qL[i] + gL * glvl + gD * llvl * 0.8f;
         float R = qR[i] + gR * glvl2 + gD * llvl * 1.0f;
         float send = qS[i] + (gL * glvl + gR * glvl2) * 0.5f * frz + gD * llvl * 0.9f * (0.3f + revs);
@@ -3385,8 +3664,8 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
         if (want < lim_g) lim_g = want; else lim_g += (1.0f - lim_g) * 0.00008f;
         float f = lim_g * sleep_fade * play_fade;
         L = ftanh(L * f); R = ftanh(R * f);
-        out[2 * i] = (int32_t)(L * gain);
-        out[2 * i + 1] = (int32_t)(R * gain);
+        out[2 * i] = (int32_t)(L * ogain);                /* (Out level: nach dem Limiter, 0 / -6 / -12 dB) */
+        out[2 * i + 1] = (int32_t)(R * ogain);
         lvl_acc += (pk - lvl_acc) * 0.001f;
     }
     }

@@ -531,7 +531,7 @@ static void play_log(int st, uint32_t seed, float acc, uint32_t pre_seed, float 
 {
     int16_t q[P_NPARAMS]; int32_t buf[512]; int i; long nf; char last[32] = ""; uint32_t fx = 0;
     en_init(); en_acc_force = acc; en_style_recipe(st, q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
-    en_set(P_FXAUTO, 20); en_set(P_JOURNEY, 1); en_out(1);
+    en_set(P_FXAUTO, 20); en_set(P_JOURNEY, 1); en_set(P_VMODE, 1); en_out(1);   /* (0.9: Vocal-Ebene im Rezept aus; hier an wie in 0.8) */
     fx_on = 0; en_fx_off();                     /* (die Tests davor setzen Effekte direkt; von Hand eingerastete Effekte gelten als Einstellung) */
     if (pre_seed) { en_new_song(pre_seed); en_play(1); for (nf = 0; nf < 44100L * 60; nf += 256) en_render(buf, 256, 4096); }
     en_new_song(seed); en_play(1); log_hash = 2166136261u;
@@ -588,6 +588,239 @@ static void v08_tests(void)
     en_title(5984, ST_DSBM, tt[0], 40);
     snprintf(t, sizeof t, "Titelsperre: Seed 5984 heisst in DSBM weiter \"%s\" (Crypt of Moon)", tt[0]); check(!strcmp(tt[0], "Crypt of Moon"), t);
 }
+/* ------------------------------------------------------------ 0.9: Whisper über den ganzen Song, Bedienung, Gitarrenregelung */
+#define VLOG_N 4096
+static char vlog[VLOG_N * 48]; static int vlog_n;   /* Ereignisse mit Zeit: Takt.Schritt, Zeile, Effekt an / aus */
+static long song_log(int st, uint32_t seed, int vmode, int accent, uint32_t pre_seed, int restart)
+{
+    int16_t q[P_NPARAMS]; int32_t buf[512]; int i; long nf; char last[32] = ""; uint32_t fx = 0, no;
+    if (restart) en_init();
+    en_style_recipe(st, q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
+    en_set(P_FXAUTO, 20); en_set(P_JOURNEY, 1); en_set(P_VMODE, vmode); en_set(P_ACCENT, accent); en_out(1);
+    fx_on = 0; en_fx_off();
+    if (pre_seed) { en_new_song(pre_seed); en_play(1); for (nf = 0; nf < 44100L * 60; nf += 256) en_render(buf, 256, 4096); }
+    en_new_song(seed); en_play(1); vlog_n = 0; vlog[0] = 0;
+    for (nf = 0; nf < 256 * 8; nf += 256) en_render(buf, 256, 4096);
+    no = en_st.song_no;
+    for (nf = 0; nf < 44100L * 900 && en_st.song_no == no; nf += 256) {
+        en_render(buf, 256, 4096);
+        if (vlog_n >= VLOG_N - 2) continue;
+        if (strcmp(last, (const char *)en_st.vox_text)) {
+            strcpy(last, (const char *)en_st.vox_text);
+            vlog_n += snprintf(vlog + strlen(vlog), 48, "%u.%u T %s\n", (unsigned)en_st.part_i * 1000u + en_st.bar_in_part, (unsigned)step_i, last) > 0;
+        }
+        if (en_st.fx_on != fx) {
+            uint32_t ch = en_st.fx_on ^ fx; int k;
+            for (k = 0; k < EN_NFX; k++) if (ch >> k & 1u)
+                vlog_n += snprintf(vlog + strlen(vlog), 48, "%u.%u %s %s\n", (unsigned)en_st.part_i * 1000u + en_st.bar_in_part, (unsigned)step_i, en_st.fx_on >> k & 1u ? "+" : "-", EN_FX_SHORT[k]) > 0;
+            fx = en_st.fx_on;
+        }
+    }
+    return nf;
+}
+/* ein Lauf in einem frischen Prozess (die Engine hat statische Zustände, die en_init nicht alle zurücksetzt): 4 s Vorlauf,
+ * dann 1 s nach out (Stereo); rec: ab dem Vorlauf aufnehmen */
+#include <unistd.h>
+#include <sys/wait.h>
+static void fresh_render(int st, uint32_t seed, int p, int v, int rec, int32_t *out)
+{
+    int fd[2]; pid_t pid; long nf;
+    if (pipe(fd) != 0) return;
+    pid = fork();
+    if (pid == 0) {
+        int16_t q[P_NPARAMS]; int32_t buf[512]; int i;
+        close(fd[0]);
+        en_init(); en_style_recipe(st, q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
+        en_set(P_FXAUTO, 0); en_set(p, v); en_out(1); en_new_song(seed); en_play(1);
+        for (nf = 0; nf < 44100L * 4; nf += 256) en_render(buf, 256, 4096);
+        if (rec) en_rec(1);
+        for (nf = 0; nf < 44100; nf += 256) { en_render(buf, 256, 4096); if (write(fd[1], buf, 2 * 256 * 4) < 0) break; }
+        _exit(0);
+    }
+    close(fd[1]);
+    { char *d = (char *)out; long want = 44100L / 256 * 256 * 2 * 4, got = 0, r;
+      while (got < want && (r = read(fd[0], d + got, (size_t)(want - got))) > 0) got += r; }
+    close(fd[0]); waitpid(pid, 0, 0);
+}
+#include "rec08.h"
+static void v09_tests(void)
+{
+    static char ref[VLOG_N * 48];
+    int16_t q[P_NPARAMS]; int32_t buf[512]; int i, k, v; char t[200]; long len;
+    /* Whisper und Auto-FX über den ganzen Song (bis 0.8: 120 s, nur Prüfsumme): Takt, Schritt, Zeile, FX-Start und -Ende;
+     * gleich bei Akzenten Off / Light / On, nach einem anderen Song und nach einem Neustart; Vocal-Ebene an und aus */
+    for (v = 1; v >= 0; v--) {
+        len = song_log(ST_ATMO, 7335, v, 2, 0, 1); strcpy(ref, vlog);
+        int n0 = vlog_n, same = 1, wh = strstr(ref, "+ WHSP") != 0, after210 = 0;
+        { const char *a = ref; int lines = 0; while ((a = strchr(a, '\n'))) { a++; lines++; } (void)lines; }
+        for (k = 0; k < 2; k++) { song_log(ST_ATMO, 7335, v, k, 0, 1); same &= !strcmp(vlog, ref); }
+        song_log(ST_ATMO, 7335, v, 2, 4242, 0); same &= !strcmp(vlog, ref);
+        song_log(ST_ATMO, 7335, v, 2, 0, 1); same &= !strcmp(vlog, ref);
+        after210 = len > 44100L * 130;
+        snprintf(t, sizeof t, "Atmospheric 7335, Vocal-Ebene %s: ganzer Song (%.0f s, %d Ereignisse mit Takt/Schritt) gleich bei Akzenten Off/Light/On, nach anderem Song, nach Neustart%s",
+                 v ? "an" : "aus", len / 44100.0, n0, v ? "" : (wh ? ", Auto-FX fluestert" : ", kein Whisper"));
+        check(same && after210 && n0 > 3, t);
+        if (v == 1) { int vtext = strstr(ref, " T ") != 0; check(vtext, "Vocal-Ebene an: Zeilen im Log"); }
+    }
+    /* Auto pool: Band nie eine Stimme oder ein Klang-Effekt, Sound nie ein Band-Effekt; Vocal-Ebene an: Auto-FX flüstert nie */
+    {
+        static const struct { int pool, vm; uint32_t forbid; const char *what; } C[] = {
+            {1, 0, 1u << FX_WHISPER | 1u << FX_CHOIR | 1u << FX_BELL | 1u << FX_REVERSE | 1u << FX_STORM, "Band: nur Band-Effekte"},
+            {2, 0, 1u << FX_FEEDBACK | 1u << FX_SLIDE | 1u << FX_FILL | 1u << FX_CYMWALL | 1u << FX_TOMS | 1u << FX_DIVE, "Sound: nur Klang, Raum, Stimmen"},
+            {0, 1, 1u << FX_GROWL | 1u << FX_SCREAM, "All, Vocal-Ebene an: kein Growl"},
+            {0, 0, 1u << FX_GROWL | 1u << FX_SCREAM, "All, Vocal-Ebene aus: kein Growl"}};
+        int c;
+        for (c = 0; c < 4; c++) {
+            uint32_t seen = 0; int auto_wh = 0; long nf;
+            en_init(); en_style_recipe(ST_RAW, q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
+            en_set(P_FXAUTO, 100); en_set(P_JOURNEY, 1); en_set(P_POOL, C[c].pool); en_set(P_VMODE, C[c].vm); en_out(1);
+            en_new_song(4711); en_play(1);
+            for (nf = 0; nf < 44100L * 600; nf += 256) {
+                en_render(buf, 256, 4096); seen |= en_st.fx_on;
+                if (auto_fx_i == FX_WHISPER) auto_wh = 1;
+            }
+            int ok = !(seen & C[c].forbid) && seen != 0;
+            if (c == 2) ok = ok && !auto_wh;                  /* Ebene an: kein zusätzlicher Whisper von Auto-FX */
+            if (c == 3) ok = ok && auto_wh;                   /* Ebene aus: Auto-FX darf flüstern */
+            snprintf(t, sizeof t, "Auto pool %s (10 min, Auto-FX 100): Effekte 0x%06x%s", C[c].what, (unsigned)seen, c >= 2 ? (auto_wh ? ", Auto-FX-Whisper ja" : ", Auto-FX-Whisper nein") : "");
+            check(ok, t);
+        }
+    }
+    /* Auto pool umschalten: ein vorgemerkter Einsatz (Whisper, Chor) startet danach nicht mehr; ein von Hand gespielter Effekt bleibt */
+    {
+        int ok = 1, found = 0, tries; long nf;
+        for (tries = 0; tries < 20 && !found; tries++) {
+            en_init(); style_set(ST_RAW); en_set(P_FXAUTO, 100); en_set(P_VMODE, 0); en_set(P_POOL, 0); en_out(1);
+            en_new_song(900 + (uint32_t)tries); en_play(1);
+            for (nf = 0; nf < 44100L * 240 && !found; nf += 256) { en_render(buf, 256, 4096); if (auto_fx_pend == FX_WHISPER || auto_fx_pend == FX_CHOIR) found = 1; }
+        }
+        if (found) {
+            uint32_t seen = 0;
+            en_set(P_POOL, 1); en_fx(FX_STORM, 1);
+            for (nf = 0; nf < 44100L * 40; nf += 256) { en_render(buf, 256, 4096); seen |= fx_on; }
+            ok = auto_fx_pend < 0 && !(seen & (1u << FX_WHISPER | 1u << FX_CHOIR)) && (fx_on & 1u << FX_STORM);
+            en_fx(FX_STORM, 0);
+        }
+        check(found && ok, "Auto pool: nach dem Umschalten auf Band startet kein vorgemerkter Whisper/Chor; Storm von Hand bleibt an");
+    }
+    /* Growl ist gestrichen: keine Taste, keine Stimme */
+    en_init(); en_fx(FX_GROWL, 1); do_cmds(); check(!(fx_on & 1u << FX_GROWL), "Growl: laesst sich nicht mehr einschalten");
+    { int ok = 1; for (k = 0; k < EN_FX_KEYS; k++) if (EN_FX_KEY[k] == FX_GROWL || EN_FX_KEY[k] == FX_SCREAM) ok = 0; check(ok, "Growl und Scream liegen auf keiner Taste"); }
+    /* Akzente: Rezept je Stil (DSBM nur einmal halbiert), Off/Light/On klingen verschieden */
+    {
+        static const int8_t W[EN_NSTYLES] = {2, 2, 1, 2, 2, 2, 0, 0};
+        int ok = 1; for (k = 0; k < EN_NSTYLES; k++) { en_style_recipe(k, q); if (q[P_ACCENT] != W[k]) ok = 0; }
+        check(ok, "Accents: Standard je Stil (On: Raw, Atmo, Symph, Gaze, Dissonant; Light: DSBM = 30 %; Off: Nightwatch)");
+        double e[3]; int a;
+        for (a = 0; a < 3; a++) {
+            en_init(); en_style_recipe(ST_RAW, q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
+            en_set(P_FXAUTO, 0); en_set(P_VMODE, 0); en_set(P_ACCENT, a); en_out(1); en_new_song(5291); en_play(1);
+            double s2 = 0; long nf; for (nf = 0; nf < 44100L * 20; nf += 256) { en_render(buf, 256, 4096); if (nf > 44100L * 5) for (i = 0; i < 512; i++) { double x = buf[i] / 8388608.0; s2 += x * x; } }
+            e[a] = s2; if (a == 1) check(acc_depth > 0.29f && acc_depth < 0.31f, "Accents Light: Tiefe 30 %");
+        }
+        snprintf(t, sizeof t, "Accents Off / Light / On: Energie %.1f / %.1f / %.1f (verschieden)", e[0], e[1], e[2]);
+        check(e[0] != e[1] && e[1] != e[2], t);
+    }
+    /* Out level: -6 dB und -12 dB sind genau der Pegel danach, der Klang bleibt (nach dem Limiter); je Lauf ein frischer Prozess */
+    {
+        static int32_t a[44100 * 2], b[44100 * 2]; int lv; double worst = 0;
+        for (lv = 1; lv <= 2; lv++) {
+            fresh_render(ST_RAW, 5291, P_OUTLVL, 0, 0, a); fresh_render(ST_RAW, 5291, P_OUTLVL, lv, 0, b);
+            double g = lv == 1 ? 0.50119 : 0.25119;
+            for (i = 0; i < 44100 * 2; i++) { double d = fabs((double)b[i] - g * (double)a[i]) / 8388608.0; if (d > worst) worst = d; }
+        }
+        snprintf(t, sizeof t, "Out level -6 / -12 dB: Abweichung vom reinen Pegel hoechstens %.7f", worst);
+        check(worst < 1e-5, t);
+    }
+    /* Click: nur beim Aufnehmen (und beim Warten auf die Eins), sonst bitgleich */
+    {
+        static int32_t a[44100 * 2], b[44100 * 2]; int rec, diff[2] = {0, 0};
+        for (rec = 0; rec < 2; rec++) {
+            fresh_render(ST_NIGHT, 5243, P_CLICK, 0, rec, a); fresh_render(ST_NIGHT, 5243, P_CLICK, 1, rec, b);
+            for (i = 0; i < 44100 * 2; i++) if (a[i] != b[i]) diff[rec]++;
+        }
+        snprintf(t, sizeof t, "Click: ohne Aufnahme bitgleich (%d Abweichungen), beim Aufnehmen hoerbar (%d Samples anders)", diff[0], diff[1]);
+        check(diff[0] == 0 && diff[1] > 1000, t);
+    }
+    /* Songform: alte Favoriten (Form 0) sind Teil für Teil und Note für Note wie 0.8 (Prüfsummen aus 38bcb4e); neue Songs
+     * nehmen die Form von heute, auch der nächste Song nach einem alten Favoriten (Reise) */
+    {
+        static const struct { int st; uint32_t seed, h; } F[] = {{ST_RAW, 5291, 0x716e38e8u}, {ST_ATMO, 7335, 0x0ca17e6cu}, {ST_DSBM, 5984, 0x9eb6a119u},
+            {ST_SYMPH, 6185, 0x83ebc8a5u}, {ST_GAZE, 5416, 0xcc0bee04u}, {ST_ORTHO, 5520, 0xa9c27ad5u}, {ST_NIGHT, 5243, 0xf9081755u}, {ST_RAW, 666, 0x73e62e54u}};
+        int ok = 1, f, diff = 0;
+        for (f = 0; f < 8; f++) {
+            int fd[2]; uint32_t res[2] = {0, 0}; pid_t pid;
+            if (pipe(fd) != 0) { ok = 0; break; }
+            if ((pid = fork()) != 0) { close(fd[1]); if (read(fd[0], res, sizeof res) != (ssize_t)sizeof res) res[0] = 0; close(fd[0]); waitpid(pid, 0, 0);
+                if (res[0] != F[f].h || res[1] != 1) { ok = 0; printf("     %s %u: %08x (soll %08x)\n", EN_STYLE_NAME[F[f].st], (unsigned)F[f].seed, (unsigned)res[0], (unsigned)F[f].h); }
+                diff++; continue; }
+            close(fd[0]);                                   /* (ein frischer Prozess, wie ein Neustart) */
+            memset(en_own, 0, sizeof en_own);
+            en_init(); style_set(F[f].st); en_set(P_FXAUTO, 0); en_set(P_VMODE, 0);
+            en_new_song_form(F[f].seed, 0); en_play(1); en_render(buf, 256, 4096); v2_finish();
+            uint32_t h = 2166136261u; unsigned j;
+            for (i = 0; i < nparts; i++) { const part_t *p = &parts[i]; uint8_t v[] = {p->type, p->bars, p->feel, p->riff, p->lead, p->tmul, p->nel, p->el[0], p->el[1], p->el[2], p->el[3],
+                p->intens, p->trans, p->lmask, p->link, p->thin, p->fade, p->harm, p->slen}; for (j = 0; j < sizeof v; j++) h = (h ^ v[j]) * 16777619u; }
+            { int used[64] = {0}, e; for (i = 0; i < nparts; i++) for (e = 0; e < 4; e++) if (parts[i].el[e] < 64) used[parts[i].el[e]] = 1;   /* (die Riffs, die der Song spielt) */
+              for (i = 0; i < R_N && i < 64; i++) if (used[i]) { const uint8_t *q2 = (const uint8_t *)&riffs[i]; for (j = 0; j < sizeof(riff_t); j++) h = (h ^ q2[j]) * 16777619u; } }
+            res[0] = en_st.form == 0 ? h : 0;
+            en_new_song_form(F[f].seed, 1); en_render(buf, 256, 4096); v2_finish(); res[1] = en_st.form;
+            if (write(fd[1], res, sizeof res) < 0) {}
+            _exit(0);
+        }
+        (void)diff;
+        snprintf(t, sizeof t, "Songform: alte Favoriten (Form 0) Teil fuer Teil und Note fuer Note wie 0.8 (8 Songs, 7 Stile)");
+        check(ok, t);
+        en_init(); style_set(ST_RAW); en_set(P_FXAUTO, 0); en_set(P_JOURNEY, 1); en_new_song_form(5291, 0); en_play(1);
+        { long nf; uint32_t no = 0; for (nf = 0; nf < 44100L * 400; nf += 256) { en_render(buf, 256, 4096); if (!no) no = en_st.song_no; if (en_st.song_no != no) break; } }
+        check(en_st.form == EN_FORM_NOW, "Songform: nach einem alten Favoriten kommt der naechste Song in der Form von heute");
+    }
+    /* echte Exact-Aufnahmen aus 0.8 (F3, Pause im 2. Takt; 6/8, 3/4, 4/4): Tonhöhe, Pausen und Taktart wie aufgenommen */
+    {
+        int ok = 1, r; static riff_t R; char d[160] = "";
+        for (r = 0; r < (int)(sizeof REC08 / sizeof REC08[0]); r++) {
+            en_riff_t o; int rests = 0, L; memcpy(&o, REC08[r].bytes, sizeof o);
+            en_init(); style_set(ST_DSBM); do_cmds();
+            own_into(&R, &o); L = R.bars * riff_blen(&R);
+            for (i = L / 2 + 2; i < L; i++) if (R.n[i][0] < 0) rests++;
+            if (low_root() + R.lo_off + R.n[0][0] != REC08[r].live || (R.meter & 3) != REC08[r].meter || rests == 0) ok = 0;
+            snprintf(d + strlen(d), sizeof d - strlen(d), " %s: Ton %d (soll %d), Pausen %d;", REC08[r].meter == M_68 ? "6/8" : REC08[r].meter == M_34 ? "3/4" : "4/4",
+                     low_root() + R.lo_off + R.n[0][0], REC08[r].live, rests);
+        }
+        snprintf(t, sizeof t, "Exact-Riffs aus 0.8:%s", d); check(ok, t);
+    }
+    /* Gitarrenregelung: Symphonic (ATMO-Standard 100) dünnt nicht aus; Mönchschor bei FX 0 ohne Platz; Filter nach Stilwechsel
+     * wie direkt gestartet; Lautsprecher höchstens Körper B */
+    {
+        int ok = 1, a;
+        for (a = 95; a <= 100; a++) {
+            en_init(); style_set(ST_SYMPH); en_set(P_ATMO, a); en_out(1); en_new_song(6185); en_play(1);
+            for (i = 0; i < 40; i++) en_render(buf, 256, 4096);
+            if (tone_carve != 0) ok = 0;
+        }
+        check(ok, "Symphonic: ATMO 95..100 ohne Abbau des Gitarrenkoerpers (Standard 100: freigegebenes B)");
+        en_init(); style_set(ST_RAW); en_set(P_FXLVL, 0); en_set(P_FXAUTO, 0); en_out(1); en_new_song(5291); en_play(1);
+        en_fx(FX_CHOIR, 1); for (i = 0; i < 2000; i++) en_render(buf, 256, 4096);
+        check(tone_carve == 0, "Moenchschor bei FX 0: kein Platz, die Gitarre bleibt");
+        en_set(P_FXLVL, 70); for (i = 0; i < 2000; i++) en_render(buf, 256, 4096);
+        snprintf(t, sizeof t, "Moenchschor bei FX 70: Platz %d/%d", tone_carve, CARVE_Q); check(tone_carve >= CARVE_Q - 1, t);
+        bq_t d0, d1;
+        en_init(); style_set(ST_ATMO); en_set(P_ATMO, 90); en_out(1); en_new_song(7335); en_play(1);
+        for (i = 0; i < 400; i++) en_render(buf, 256, 4096);
+        d0 = gtr[0].c_lo;
+        en_init(); style_set(ST_RAW); en_set(P_ATMO, 90); en_out(1); en_new_song(7335); en_play(1);
+        for (i = 0; i < 400; i++) en_render(buf, 256, 4096);
+        { int16_t ch = par[P_CHAR], gn = par[P_GAIN]; style_set(ST_ATMO); en_set(P_ATMO, 90); en_set(P_CHAR, ch); en_set(P_GAIN, gn); }
+        for (i = 0; i < 400; i++) en_render(buf, 256, 4096);
+        { int16_t ch = 45, gn = 75; en_set(P_CHAR, ch); en_set(P_GAIN, gn); }
+        for (i = 0; i < 400; i++) en_render(buf, 256, 4096);
+        d1 = gtr[0].c_lo;
+        check(d0.b0 == d1.b0 && d0.a1 == d1.a1 && d0.a2 == d1.a2, "Filter nach Stilwechsel (Raw -> Atmospheric) wie direkt gestartet");
+        en_init(); style_set(ST_RAW); en_set(P_SPEAKER, 2); en_out(1); en_new_song(5291); en_play(1);
+        for (i = 0; i < 400; i++) en_render(buf, 256, 4096);
+        snprintf(t, sizeof t, "Lautsprecher: Raw spielt Koerper hoechstens B (Stufe %.2f)", body_now); check(body_now <= 1.0f, t);
+    }
+}
 int main(void)
 {
     float p1 = pitch_of(1.0f), p2 = pitch_of(2.6f);
@@ -615,5 +848,6 @@ int main(void)
     vox_tests();
     rec_tests();
     v08_tests();
+    v09_tests();
     return fails ? 1 : 0;
 }

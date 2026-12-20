@@ -24,13 +24,12 @@ NOFX = "t=0 set=39:0"                              # Auto-FX aus: jede Szene spi
 NOVOX = "t=0 set=49:0"                             # Vocals aus (P_VMODE): die Szenen wie in 0.6-beta
 SCENES = {f"{STYLE_NM[s]}": (s, [NOFX, NOVOX]) for s in STY}
 SCENES.update({                                    # die Stimmen und der Chor laufen auf Kern 1
-    "Raw + Growl": (0, [NOFX, NOVOX, "t=1 fxon=17"]),
     "Raw + Whisper": (0, [NOFX, NOVOX, "t=1 fxon=18"]),
     "Raw + Monk choir": (0, [NOFX, NOVOX, "t=1 fxon=19"]),
-    "Raw + Choir + Growl": (0, [NOFX, NOVOX, "t=1 fxon=19", "t=1 fxon=17"]),
+    "Raw + Choir + Whisper": (0, [NOFX, NOVOX, "t=1 fxon=19", "t=1 fxon=18"]),   # (bis 0.8: Choir + Growl, Growl gestrichen)
     "Atmo + Choir + Whisper": (1, [NOFX, NOVOX, "t=1 fxon=19", "t=1 fxon=18"]),
-    "Raw + Vocals": (0, [NOFX]),                   # die Vocal-Ebene, wie das Gerät startet (Whisper, Sync, normal)
-    "Atmo + Vocals": (1, [NOFX]),
+    "Raw + Vocals": (0, [NOFX, "t=0 set=49:1"]),   # die Vocal-Ebene an (Whisper, Sync, normal; seit 0.9 im Rezept aus)
+    "Atmo + Vocals": (1, [NOFX, "t=0 set=49:1"]),
 })
 
 

@@ -9,7 +9,7 @@ int global_par(int p)
 {
     return p == P_STYLE || p == P_KEYS || p == P_VOICING || p == P_KRATE || p == P_OWN ||
            p == P_RECLEN || p == P_FXLVL || p == P_FXAUTO || p == P_VOX || p == P_FXREV || p == P_JOURNEY ||
-           p == P_SPEAKER || p == P_SLEEP || p == P_LOCT || p == P_SWITCH;
+           p == P_SPEAKER || p == P_SLEEP || p == P_LOCT || p == P_SWITCH || p == P_POOL || p == P_OUTLVL || p == P_CLICK;
 }
 
 void project_defaults(void)
@@ -77,6 +77,16 @@ typedef struct {
     int16_t slot[EN_NSTYLES][V4_NP];
     uint8_t pic_after, leds, rsv[14];
 } project_v4_t;
+/* Speicherstand von 0.7 / 0.8-beta (Format 6): 53 Werte, bis zu den Vocals dieselben wie heute; Stimme Growl -> Aus,
+ * Wechsel -> Whisper (0.9: Growl ist gestrichen); Akzente vom Rezept des Stils, Auto pool, Out level, Click wie neu */
+#define V6_NP 53
+typedef struct {
+    uint32_t magic, format;
+    int16_t par[V6_NP];
+    int16_t slot[EN_NSTYLES][V6_NP];
+    uint8_t pic_after, leds, rsv[14];
+} project_v6_t;
+typedef char v6_np_ok[P_ACCENT == V6_NP ? 1 : -1];      /* Format 6 endet genau vor den Akzenten */
 static int16_t mask_of(const int16_t *p) { return (int16_t)en_scale_mask(p[P_SCALE] == SC_CUSTOM ? 0 : p[P_SCALE]); }
 static void take_old(const int16_t *par, const int16_t *slot, int np)   /* die ersten np Werte übernehmen, der Rest wie neu */
 {
@@ -161,14 +171,29 @@ static int project_from_v4(const project_v4_t *o)
     return old_ok();
 }
 
+static int16_t vmode_from_v6(int16_t v) { return (int16_t)(v == 1 || v == 3 ? 1 : 0); }   /* Whisper, Wechsel -> Whisper; Growl, Aus -> Aus */
+static int project_from_v6(const project_v6_t *o)
+{
+    int s;
+    if (o->magic != PROJ_MAGIC || o->format != 6u) return -1;
+    take_old(o->par, &o->slot[0][0], V6_NP);
+    new_from_style(V6_NP);
+    proj.par[P_VMODE] = vmode_from_v6(proj.par[P_VMODE]);
+    for (s = 0; s < EN_NSTYLES; s++) proj.slot[s][P_VMODE] = vmode_from_v6(proj.slot[s][P_VMODE]);
+    proj.pic_after = o->pic_after;
+    proj.leds = o->leds;
+    return old_ok();
+}
+
 int project_load(void)
 {
-    static union { project_t now; project_v1_t v1; project_v2_t v2; project_v3_t v3; project_v4_t v4; } buf;
+    static union { project_t now; project_v1_t v1; project_v2_t v2; project_v3_t v3; project_v4_t v4; project_v6_t v6; } buf;
     int rc = 0, i, n = plat_store_load(OBJ_PROJ, &buf, sizeof buf);
     if (n == (int)sizeof(project_v1_t) && buf.v1.format == 1u) rc = project_from_v1(&buf.v1);
     else if (n == (int)sizeof(project_v2_t) && buf.v2.format == 2u) rc = project_from_v2(&buf.v2);
     else if (n == (int)sizeof(project_v3_t) && (buf.v3.format == 3u || buf.v3.format == 5u)) rc = project_from_v3(&buf.v3);
     else if (n == (int)sizeof(project_v4_t) && buf.v4.format == 4u) rc = project_from_v4(&buf.v4);
+    else if (n == (int)sizeof(project_v6_t) && buf.v6.format == 6u) rc = project_from_v6(&buf.v6);
     else {
         proj = buf.now;
         if (n != (int)sizeof proj || !proj_ok()) { project_defaults(); rc = -1; }

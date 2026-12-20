@@ -335,12 +335,12 @@ static const vox_place_t VOX_PLACE[] = {
     {FX_CHOIR, PTB(PT_INTRO) | PTB(PT_C) | PTB(PT_BRIDGE) | PTB(PT_CLIMAX) | PTB(PT_OUTRO), 0, 5, 4}};
 
 /* Gitarrenklang und Akzente (0.8, Hörtest und Übergabe vom 20.12.): zwei getrennte Einstellungen je Stil.
- *   ST_BODY       Körper (Tiefmitten) beim Tremolo: 0 wie bis 0.7, 1 moderat, 2 deutlich (BODY in frost.c)
- *   ST_BODY_HOLD  Körper bei gehaltenen Akkorden, Arpeggien und im Outro (dort baut sich der Grundton um 220 Hz auf)
- *   ST_ACC        Akzenttiefe in %: 60 = Stufe B des Hörtests, 0 aus (acc_w in frost.c)
+ *   ST_BODY       Körper (Tiefmitten) beim Tremolo, in Zehnteln: 0 wie bis 0.7 (A), 10 moderat (B), 20 deutlich (C) (BODY in frost.c)
+ *   ST_BODY_HOLD  Körper bei gehaltenen Akkorden, Arpeggien und im Outro (dort baut sich der Grundton um 220 Hz auf);
+ *                 Zwischenwerte mischen die Nachbarstufen: 5 = AB (0.9: Symphonic und Blackgaze, Hörurteil 20.12.)
+ *   (Akzenttiefe: seit 0.9 der Regler Accents, P_ACCENT im Rezept: On 60 % = Stufe B des Hörtests, Light 30 %, Off)
  *   ST_ACCGRP     versetzte Gruppen (3+3+2 / 3+3+3+3+4): 0 aus, 1 sparsam (alle 16 Takte), 2 erlaubt (alle 8 Takte)
  * Reihenfolge: Raw, Atmo, DSBM, Symph, Gaze, Dissonant, War (aus), Nightwatch */
-static const uint8_t ST_BODY[EN_NSTYLES]      = {2, 1, 1, 1, 1, 2, 0, 0};
-static const uint8_t ST_BODY_HOLD[EN_NSTYLES] = {1, 1, 1, 1, 1, 1, 0, 0};
-static const uint8_t ST_ACC[EN_NSTYLES]       = {60, 60, 30, 60, 60, 60, 0, 0};
+static const uint8_t ST_BODY[EN_NSTYLES]      = {20, 10, 10, 10, 10, 20, 0, 0};
+static const uint8_t ST_BODY_HOLD[EN_NSTYLES] = {10, 10, 10, 5, 5, 10, 0, 0};
 static const uint8_t ST_ACCGRP[EN_NSTYLES]    = {1, 0, 0, 1, 0, 2, 0, 0};

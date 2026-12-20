@@ -25,6 +25,7 @@ void app_input_only(void) { ui_input_only(); }
 void app_say(const char *a, const char *b) { ui_say(a, b); }
 
 #ifdef PLAT_HOST
+#include "../tests/rec08.h"                  /* echte Exact-Aufnahmen aus 0.8 (6/8, 3/4, 4/4) für den Lade-Test */
 int app_expect(const char *what, int *got)
 {
     if (!strcmp(what, "view")) *got = ui.view;
@@ -104,10 +105,89 @@ int app_expect(const char *what, int *got)
         for (s = 0; s < EN_NSTYLES; s++) { int16_t r[P_NPARAMS]; en_style_recipe(s, r); for (p = 0; p < V3_NP; p++) o.slot[s][p] = r[p]; }
         o.slot[ST_ATMO][P_GLVL] = 33;
         ok = project_from_v3(&o) == 0 && proj.par[P_TEMPO] == 201 && proj.par[P_GLVL] == 41 && proj.par[P_GLVL2] == 41 &&
-             proj.slot[ST_ATMO][P_GLVL2] == 33 && proj.par[P_VMODE] == 1 && proj.slot[ST_NIGHT][P_VMODE] == 0;
+             proj.slot[ST_ATMO][P_GLVL2] == 33 && proj.par[P_VMODE] == 0 && proj.slot[ST_NIGHT][P_VMODE] == 0 &&   /* (0.9: Vocal-Ebene aus) */
+             proj.par[P_ACCENT] == 2 && proj.slot[ST_DSBM][P_ACCENT] == 1 && proj.slot[ST_NIGHT][P_ACCENT] == 0 && proj.par[P_POOL] == 0;
         o.par[P_STYLE] = ST_NIGHT;                           /* aktiv Nightwatch: die neuen Werte von Nightwatch (Vocals aus), nicht von Raw */
         ok = ok && project_from_v3(&o) == 0 && proj.par[P_VMODE] == 0 && proj.par[P_STYLE] == ST_NIGHT;
         proj = keep;
+        *got = ok;
+    }
+    else if (!strcmp(what, "migrate_v6")) {              /* ein Speicherstand von 0.8-beta: Growl -> Aus, Wechsel -> Whisper, Akzente vom Stil */
+        static project_v6_t o;
+        project_t keep = proj;
+        int p, s, ok;
+        o.magic = PROJ_MAGIC; o.format = 6u; o.pic_after = 4; o.leds = 1;
+        { int16_t r[P_NPARAMS]; en_style_recipe(ST_RAW, r); for (p = 0; p < V6_NP; p++) o.par[p] = r[p]; }
+        o.par[P_VMODE] = 2; o.par[P_TEMPO] = 203; o.par[P_GLVL2] = 52;
+        for (s = 0; s < EN_NSTYLES; s++) { int16_t r[P_NPARAMS]; en_style_recipe(s, r); for (p = 0; p < V6_NP; p++) o.slot[s][p] = r[p]; o.slot[s][P_VMODE] = (int16_t)(s & 3); }
+        ok = project_from_v6(&o) == 0 && proj.par[P_TEMPO] == 203 && proj.par[P_GLVL2] == 52 && proj.par[P_VMODE] == 0 &&
+             proj.slot[0][P_VMODE] == 0 && proj.slot[1][P_VMODE] == 1 && proj.slot[2][P_VMODE] == 0 && proj.slot[3][P_VMODE] == 1 &&
+             proj.par[P_ACCENT] == 2 && proj.slot[ST_DSBM][P_ACCENT] == 1 && proj.slot[ST_NIGHT][P_ACCENT] == 0 &&
+             proj.par[P_POOL] == 0 && proj.par[P_OUTLVL] == 0 && proj.par[P_CLICK] == 0 && proj.pic_after == 4;
+        o.format = 5u;
+        ok = ok && project_from_v6(&o) != 0;
+        proj = keep;
+        *got = ok;
+    }
+    else if (!strcmp(what, "migrate_matrix")) {          /* Testmatrix (Audit 0.8): 0.6 (Format 5) und 0.8 (Format 6) aus dem Speicher laden,
+                                                            alle Stilplätze verschieden, volle Riffbank mit Exact-Riffs, Favoriten */
+        static union { project_v3_t v5; project_v6_t v6; } o;
+        static riffs_t rk;
+        project_t keep = proj; riffs_t rkeep = riffs_store; en_riff_t okeep[EN_NOWN];
+        int p, s, f, i, ok = 1;
+        for (i = 0; i < EN_NOWN; i++) okeep[i] = en_own[i];
+        rk.magic = RIFFS_MAGIC;
+        for (i = 0; i < EN_NOWN; i++) {                      /* volle Bank: 4 Takte, tiefe Exact-Riffs (rsv: Bit 0 + Oktaven) */
+            int st; rk.own[i].bars = (uint8_t)(i & 1 ? 2 : 4); rk.own[i].rsv = (uint8_t)(i & 1 ? 0 : 0x81 | (i % 3) << 1 | (i % 3) << 5);   /* (Exact wie 0.8: 0x80 Taktart, Bit 0, Oktaven) */
+            for (st = 0; st < EN_RIFF_STEPS; st++) { rk.own[i].n[st][0] = (int8_t)(st % 5 == 4 ? -1 : 40 + (st + i) % 12); rk.own[i].n[st][1] = -1; rk.own[i].n[st][2] = (int8_t)(52 + i); }
+        }
+        for (i = 0; i < NFAV; i++) { rk.fav[i].seed = 5000u + (uint32_t)i * 77u; rk.fav[i].style = (uint8_t)(i % 6); rk.fav[i].used = (uint8_t)(i != 3); }
+        for (f = 5; f <= 6; f++) {
+            int np = f == 5 ? V3_NP : V6_NP, n = f == 5 ? (int)sizeof(project_v3_t) : (int)sizeof(project_v6_t);
+            int16_t *par = f == 5 ? o.v5.par : o.v6.par, *slot = f == 5 ? &o.v5.slot[0][0] : &o.v6.slot[0][0];
+            if (f == 5) { o.v5.magic = PROJ_MAGIC; o.v5.format = 5u; o.v5.pic_after = 2; o.v5.leds = 1; }
+            else { o.v6.magic = PROJ_MAGIC; o.v6.format = 6u; o.v6.pic_after = 2; o.v6.leds = 1; }
+            for (s = 0; s < EN_NSTYLES; s++) {
+                int16_t r[P_NPARAMS]; en_style_recipe(s, r);
+                for (p = 0; p < np; p++) slot[s * np + p] = r[p];
+                slot[s * np + P_TEMPO] = (int16_t)(100 + s); slot[s * np + P_GAIN] = (int16_t)(10 + s); slot[s * np + P_ROOT] = (int16_t)s;
+                if (f == 6) slot[s * np + P_VMODE] = (int16_t)(s & 3);
+            }
+            for (p = 0; p < np; p++) par[p] = slot[ST_ATMO * np + p];
+            par[P_STYLE] = ST_ATMO; par[P_FXAUTO] = 33;
+            plat_store_save(OBJ_PROJ, &o, n);
+            plat_store_save(OBJ_RIFFS, &rk, sizeof rk);
+            if (project_load() != 0) { ok = 0; printf("  Matrix Format %d: nicht geladen\n", f); }
+            for (s = 0; s < EN_NSTYLES; s++) {
+                int16_t want = f == 6 ? (int16_t)((s & 3) == 1 || (s & 3) == 3) : 0;
+                if (proj.slot[s][P_TEMPO] != 100 + s || proj.slot[s][P_GAIN] != 10 + s || proj.slot[s][P_ROOT] != s || proj.slot[s][P_VMODE] != want) {
+                    ok = 0; printf("  Matrix Format %d: Stilplatz %d falsch\n", f, s);
+                }
+            }
+            if (proj.par[P_STYLE] != ST_ATMO || proj.par[P_FXAUTO] != 33 || proj.par[P_TEMPO] != 100 + ST_ATMO) { ok = 0; printf("  Matrix Format %d: aktiver Stil falsch\n", f); }
+            for (i = 0; i < EN_NOWN; i++) {
+                const uint8_t *a = (const uint8_t *)&en_own[i], *b = (const uint8_t *)&rk.own[i]; unsigned k;
+                for (k = 0; k < sizeof(en_riff_t); k++) if (a[k] != b[k]) { ok = 0; printf("  Matrix Format %d: Riff %d verändert\n", f, i); break; }
+            }
+            for (i = 0; i < NFAV; i++) if (riffs_store.fav[i].seed != rk.fav[i].seed || riffs_store.fav[i].used != rk.fav[i].used) { ok = 0; printf("  Matrix: Favorit %d verändert\n", i); }
+        }
+        proj = keep; riffs_store = rkeep; for (i = 0; i < EN_NOWN; i++) en_own[i] = okeep[i];
+        project_save(); riffs_save();
+        *got = ok;
+    }
+    else if (!strcmp(what, "exact08_store")) {           /* Speicherstand 0.8 (Format 6) mit echten Exact-Riffs in den Speicher legen */
+        static project_v6_t o; static riffs_t rk;
+        int p, s, i;
+        o.magic = PROJ_MAGIC; o.format = 6u; o.pic_after = 1; o.leds = 1;
+        for (s = 0; s < EN_NSTYLES; s++) { int16_t r[P_NPARAMS]; en_style_recipe(s, r); for (p = 0; p < V6_NP; p++) o.slot[s][p] = r[p]; }
+        for (p = 0; p < V6_NP; p++) o.par[p] = o.slot[ST_DSBM][p];
+        memset(&rk, 0, sizeof rk); rk.magic = RIFFS_MAGIC;
+        for (i = 0; i < (int)(sizeof REC08 / sizeof REC08[0]); i++) memcpy(&rk.own[i], REC08[i].bytes, sizeof(en_riff_t));
+        *got = plat_store_save(OBJ_PROJ, &o, sizeof o) == 0 && plat_store_save(OBJ_RIFFS, &rk, sizeof rk) == 0;
+    }
+    else if (!strcmp(what, "exact08_check")) {           /* nach dem Neustart: Riffs Byte für Byte wie aufgenommen (Tonhöhe, Pausen, Taktart) */
+        int i, ok = proj.format == PROJ_FORMAT;
+        for (i = 0; i < (int)(sizeof REC08 / sizeof REC08[0]); i++) if (memcmp(&en_own[i], REC08[i].bytes, sizeof(en_riff_t))) ok = 0;
         *got = ok;
     }
     else if (!strcmp(what, "migrate_v4")) {              /* ein Speicherstand von 0.4-beta: alles bleibt, der Generator-Schalter fällt weg */
@@ -126,6 +206,11 @@ int app_expect(const char *what, int *got)
         ok = ok && project_from_v4(&o) != 0;
         proj = keep;
         *got = ok;
+    }
+    else if (!strcmp(what, "dimmed")) {                  /* abgedunkelte Regler der Seite (Bits K1..K4) */
+        int k, m = 0;
+        for (k = 0; k < 4; k++) { int p = PAGE_PAR[ui.view][k]; if (p >= 0 && knob_hint(p)) m |= 1 << k; }
+        *got = m;
     }
     else if (!strcmp(what, "pending")) *got = pend_any() ? 1 + ui.pend_armed : 0;
     else if (!strcmp(what, "playing")) *got = en_st.playing;

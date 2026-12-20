@@ -42,8 +42,12 @@ enum {
     P_CMASK,                                   /* die Custom-Skala: Bit n = Halbton n über dem Grundton (12 Bit, je Stil) */
     P_PROG,                                    /* die Akkordfolge (ALGORITHM): 0 Auto (je Riff gewürfelt), 1..n eine Folge des Stils */
     P_GLVL2,                                   /* Mixer (seit Format 6): Pegel der Gitarre 2 (rechts); P_GLVL ist Gitarre 1 (links) */
-    P_VMODE, P_VRATE, P_VDENS, P_VTEXT,        /* Vocals: Stimme (Aus, Whisper, Growl, Wechsel), Tempo (Sync, 50, 100, 150 %),
+    P_VMODE, P_VRATE, P_VDENS, P_VTEXT,        /* Vocals: Stimme (Aus, Whisper; bis 0.8 auch Growl, Wechsel), Tempo (Sync, 50, 100, 150 %),
                                                   Dichte (selten, normal, viel, immer), Text (Titel, Titel + Zeilen, Zeilen) */
+    P_ACCENT,                                  /* (seit Format 7) Akzente: Aus, Leicht (30 %), An (60 %), je Stil */
+    P_POOL,                                    /* Auto pool: woraus Auto-FX wählt: Alle, Band, Klang (Klang, Raum, Stimmen) */
+    P_OUTLVL,                                  /* Ausgang: 0, -6, -12 dB nach dem Limiter (Gerät) */
+    P_CLICK,                                   /* Click beim Aufnehmen: Aus, An */
     P_NPARAMS
 };
 typedef struct {
@@ -53,6 +57,11 @@ typedef struct {
 const en_param_t *en_param_info(int i);
 void en_param_text(int i, int v, char *buf);   /* der Wert, wie der Bildschirm ihn zeigt (12 Bytes) */
 
+/* die Effekt-Tasten (0.9): Taste k (F3 + k) -> Effekt, -1 frei. Weiß = Band (F3..E4 Drums und Rhythmus, F4..C5 Gitarre),
+ * schwarz = Klang, Raum, Stimmen (F#3..D#4, F#4..A#4); G#4, C#5 und D5..G5 frei. Die Tabelle ist unabhängig von der
+ * Effekt-Nummer: neue Effekte kommen auf freie Tasten, nichts rückt nach. */
+#define EN_FX_KEYS 27
+extern const int8_t EN_FX_KEY[EN_FX_KEYS];
 /* Tasten-Modi (P_KEYS) */
 enum { KEYS_HOLD, KEYS_LEAD, KEYS_ARR, KEYS_SCALE, KEYS_N };   /* Skala: Tasten schalten Skalentöne (Custom) */
 /* Voicings beim Halten (P_VOICING) */
@@ -71,6 +80,7 @@ void en_style_recipe(int style, int16_t *par);   /* die Werte eines Stils (Rezep
 #define SC_CUSTOM 9                                /* die eigene Skala: P_CMASK */
 extern const char *const EN_SCALE_NAME[EN_NSCALES];
 uint16_t en_scale_mask(int scale);           /* Bit n: Halbton n über dem Grundton gehört zur Skala (Custom: P_CMASK) */
+int en_low_note(int tuning, int pc);           /* der tiefste Ton der Gitarre (MIDI) bei dieser Stimmung und Tonart (0.9: Tuning ohne Wirkung?) */
 int en_prog_count(int style);                  /* wie viele Akkordfolgen der Stil hat (P_PROG: 0 Auto, 1..n) */
 /* die Folge v (P_PROG) des Stils als Akkordnamen auf dem Grundton root (Tonklasse), z. B. "Em Fm Em Dm" (Auto: "Auto");
  * Dur/Moll aus Skalenmaske und Moll-Zwang, wie die Engine sie spielt */
@@ -98,7 +108,9 @@ void en_init(void);
 void en_set(int p, int v);
 int en_get(int p);
 void en_play(int on);                          /* spielt / ruht (Hall klingt aus) */
-void en_new_song(uint32_t seed);               /* ein neuer Song (seed 0: gewürfelt) */
+void en_new_song(uint32_t seed);               /* ein neuer Song (seed 0: gewürfelt) in der Songform von heute */
+#define EN_FORM_NOW 1                          /* die Songform: 0 bis 0.8, 1 seit 0.9 (je Stil); Favoriten merken sie */
+void en_new_song_form(uint32_t seed, int form); /* ein Song in einer bestimmten Songform (alte Favoriten: 0) */
 void en_next_part(void);                       /* der nächste Teil, am Taktende */
 void en_part_req(int part);                    /* Arrangeur: dieser Teil als nächstes, am Taktende */
 void en_bann(int on);                          /* Bann: der Teil, der spielt, wiederholt sich endlos */
@@ -167,6 +179,7 @@ typedef struct {
     uint16_t sw_count;                         /* Wechsel seit dem Start (die Oberfläche übernimmt die Werte) */
     uint8_t el_i;                              /* v2: der Riff-Durchlauf im Teil (Phrase: A A A B ...) */
     uint8_t part_int[16], part_trans[16];      /* v2: Intensität 1..5 und Übergang am Ende je Teil */
+    uint8_t form;                              /* die Songform des Songs (EN_FORM_NOW oder 0: wie bis 0.8) */
 } en_state_t;
 extern volatile en_state_t en_st;
 

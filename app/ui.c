@@ -19,18 +19,18 @@ static const int8_t PAGE_PAR[V_N][4] = {
     {P_JOURNEY, UP_SLOT, UP_NONE, UP_NONE},      /* Album */
     {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* Bild */
     {P_GAIN, P_CHAR, P_TREM, P_DOUBLE},          /* Gitarren */
-    {UP_NONE, P_LEAD, UP_NONE, P_LOCT},          /* Gitarren 2 (die Pegel: Mixer) */
+    {P_GLVL, P_GLVL2, P_LEAD, P_LLVL},           /* Gitarren 2: die Pegel wie im Mixer (0.9); die Lead-Oktave: OCT- / OCT+ */
     {P_KEYS, P_VOICING, P_KRATE, P_OWN},         /* Spielen */
-    {P_RECLEN, P_OWN, UP_NONE, UP_NONE},         /* Rekorder */
-    {UP_NONE, P_BDEC, P_BCUT, P_BENV},           /* Bass */
+    {P_RECLEN, P_OWN, P_CLICK, UP_NONE},         /* Rekorder (Click: 0.9) */
+    {P_BLVL, P_BDEC, P_BCUT, P_BENV},            /* Bass (der Pegel wie im Mixer) */
     {P_ROOT, P_TUNING, P_MINOR, P_SCALE},        /* Tonart (LFO, zweite Seite; je Stil gemerkt) */
-    {UP_NONE, P_KTUNE, P_KDEC, P_KCLICK},        /* Drums */
+    {P_ACCENT, P_KTUNE, P_KDEC, P_KCLICK},       /* Drums (Akzente: 0.9) */
     {P_SNARE, P_CYM, P_FILLS, P_HUMAN},          /* Drums 2 */
-    {P_REV, P_SIZE, UP_NONE, P_WIND},            /* Raum (Atmo: Mixer) */
+    {P_REV, P_SIZE, P_ATMO, P_WIND},             /* Raum (Atmo wie im Mixer) */
     {P_SPEAKER, P_SWITCH, UP_PIC, UP_LEDS},      /* Setup (nur das Gerät) */
-    {P_SLEEP, UP_NONE, UP_NONE, UP_NONE},        /* Setup 2 */
+    {P_SLEEP, P_OUTLVL, UP_NONE, UP_NONE},       /* Setup 2 (Out level: 0.9) */
     {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* Anleitung */
-    {UP_NONE, P_FXAUTO, UP_NONE, P_FXREV},       /* Effekte */
+    {P_FXLVL, P_FXAUTO, P_POOL, P_FXREV},        /* Effekte (FX-Pegel wie im Mixer, Auto pool: 0.9) */
     {P_DLVL, P_BLVL, P_GLVL, P_GLVL2},           /* Mixer 1-4 (SEL) */
     {P_LLVL, P_VOX, P_ATMO, P_FXLVL},            /* Mixer 5-8 (SEL, zweimal) */
     {P_VMODE, P_VRATE, P_VDENS, P_VTEXT},        /* Vocals (FX, zweimal) */
@@ -41,6 +41,13 @@ static const char *const PAGE_NAME[V_N] = {"SONG", "ALBUM", "MOOD", "GUITARS", "
 static const uint8_t PAGE_ORDER[] = {V_SONG, V_ALBUM, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_MIX,
                                      V_MIX2, V_ROOM, V_SETUP, V_SETUP2, V_FX, V_VOX};
 
+static const char *help_of(int p);
+static const char *vmode_help(void)          /* der Whisper-Hinweis nur, wenn Auto-FX und Pool ihn erlauben */
+{
+    if (proj.par[P_VMODE]) return "Vocal layer: Whisper speaks lines in the verses. Auto-FX adds no extra whisper.";
+    return proj.par[P_FXAUTO] > 0 && proj.par[P_POOL] != 1 ? "Vocal layer Off. Auto-FX may still whisper now and then (Auto pool)."
+                                                           : "Vocal layer Off. No voice.";
+}
 static const char *help_of(int p)
 {
     switch (p) {
@@ -52,14 +59,14 @@ static const char *help_of(int p)
     case P_CHAR: return "Thin and shrieking (left) to full and wide (right).";
     case P_TREM: return "How fast the generator picks.";
     case P_DOUBLE: return "How differently the left and right guitars play.";
-    case P_GLVL: return "Mixer: volume of guitar 1 (left).";
-    case P_GLVL2: return "Mixer: volume of guitar 2 (right).";
-    case P_VMODE: return "Vocals: who sings the verses. Alternate: whisper and growl take turns, part by part.";
+    case P_GLVL: return "Volume of guitar 1 (left). Same as in the mixer.";
+    case P_GLVL2: return "Volume of guitar 2 (right). Same as in the mixer.";
+    case P_VMODE: return "Vocal layer: Whisper speaks lines in the verses.";
     case P_VRATE: return "How fast the words come. Sync: one sound per 16th of the song.";
     case P_VDENS: return "How many lines per part. Intro, bridge and outro stay instrumental.";
     case P_VTEXT: return "The song title as chorus, new lines from its words, or both.";
     case P_LEAD: return "How often the lead guitar plays a melody.";
-    case P_LLVL: return "Mixer: volume of the lead guitar.";
+    case P_LLVL: return "Volume of the lead guitar. Same as in the mixer.";
     case P_LOCT: return "Octave of the lead and the keys. Also OCT- / OCT+.";
     case P_KEYS: return "Hold: guitars pick. Lead: melody. Arranger: song parts. Scale: a key toggles its note.";
     case P_SCALE: return "Scale of the riffs (part of the style). Custom: your own notes (key mode Scale).";
@@ -68,7 +75,7 @@ static const char *help_of(int p)
     case P_KRATE: return "Picking speed while holding.";
     case P_OWN: return "How often the generator uses your recorded riffs.";
     case P_RECLEN: return "REC records this many bars from the next downbeat.";
-    case P_BLVL: return "Volume of the bass.";
+    case P_BLVL: return "Volume of the bass. Same as in the mixer.";
     case P_BDEC: return "How fast each bass note fades.";
     case P_BCUT: return "Base brightness of the bass.";
     case P_BENV: return "How far the filter opens on the attack: the snap.";
@@ -82,7 +89,7 @@ static const char *help_of(int p)
     case P_HUMAN: return "How human the hit strength varies.";
     case P_REV: return "Reverb on guitars and drums.";
     case P_SIZE: return "Size of the room. Small = rehearsal room, large = cathedral.";
-    case P_ATMO: return "Mixer: synth pad and choir in intros, bridges and quiet parts.";
+    case P_ATMO: return "Synth pad and choir in intros, bridges and quiet parts. Same as in the mixer.";
     case P_WIND: return "Wind in the background.";
     case P_ROOT: return "Key of the riffs (per style).";
     case P_MINOR: return "On: every chord is minor. Off: chords from the scale.";
@@ -90,9 +97,13 @@ static const char *help_of(int p)
     case P_SPEAKER: return "Auto: own sound for the speaker, full on headphones.";
     case P_SLEEP: return "Nightwatch: fades out after this time.";
     case P_JOURNEY: return "After the song: Off = from the top, Stay = new song, Sometimes/Often = also a new key. The style stays.";
-    case P_FXLVL: return "Mixer: volume of the effects.";
+    case P_FXLVL: return "Volume of the effects. Same as in the mixer.";
     case P_FXAUTO: return "How often effects come by themselves.";
-    case P_VOX: return "Mixer: volume of the vocals (whisper, growl).";
+    case P_POOL: return "What Auto-FX picks from. All, Band (white keys, never a voice) or Sound (black keys).";
+    case P_ACCENT: return "Accents of kick, snare, cymbals and rhythm guitars over the bar and the phrase.";
+    case P_OUTLVL: return "Output after the limiter. Lower = more range on the volume knob, same sound.";
+    case P_CLICK: return "Metronome while recording a riff (and waiting for the one). The one is louder.";
+    case P_VOX: return "Mixer: volume of the vocals (whisper).";
     case P_FXREV: return "Reverb on effects and voices.";
     case UP_PIC: return "The mood screen appears when nothing is touched.";
     case P_SWITCH: return "Style, progression, new song: when the change comes.";
@@ -111,7 +122,7 @@ static struct {
     uint32_t edit_t, save_t, fx_t;           /* wann gedrückt (0: nicht oder schon gehandelt) */
     uint32_t rec_ask;                        /* alle 8 Plätze belegt: REC fragt nach (0.8); ein zweites REC in 5 s nimmt auf */
     uint32_t page_t; int page_btn, page_from; /* eine Seitentaste: wann gedrückt, welche, die Seite davor (halten: zurück) */
-    int fx_used;
+    int fx_used, fx_last;                    /* FX: zuletzt gedrückte Effekt-Taste (+1), 0 keine */
     uint32_t key_t[NKEYS];                   /* FX: wann die Taste kam */
     uint32_t fx_latched;                     /* FX: eingerastet */
     uint8_t key_fx[NKEYS];                   /* FX: die Taste hält diesen Effekt (+1), 0 keiner */
@@ -197,6 +208,7 @@ static void par_text(int p, int v, char *b)
     else if (p == UP_LEDS) t_cat(b, v ? "On" : "Off");
     else if (p == UP_SLOT) t_int(b, v + 1);
 }
+static const char *knob_hint(int p);   /* (unten, nach der Tonart) */
 static void par_set(int p, int v)
 {
     int lo, hi;
@@ -629,17 +641,17 @@ static void draw_knobs(void)
         int p = PAGE_PAR[ui.view][i], x = i * 60, lo, hi, v;
         char t[16];
         if (p == UP_NONE) continue;
-        int lit = now - ui.knob_t[i] < 1200u;
+        int lit = now - ui.knob_t[i] < 1200u, dim = knob_hint(p) != 0;
         const char *nm = par_name(p);
-        cv_text(x + (60 - text_w(&FONT_XS, nm)) / 2, 8, &FONT_XS, nm, lit ? C_WHITE : C_GRAY);
+        cv_text(x + (60 - text_w(&FONT_XS, nm)) / 2, 8, &FONT_XS, nm, dim ? C_DIM : lit ? C_WHITE : C_GRAY);
         v = par_get(p);
         par_text(p, v, t);
         const felucca_font_t *f = text_w(&FONT_B, t) > 58 ? &FONT_XS : &FONT_B;
-        cv_text(x + (60 - text_w(f, t)) / 2, 26, f, t, lit ? C_WHITE : C_HI);
+        cv_text(x + (60 - text_w(f, t)) / 2, 26, f, t, dim ? C_DIM : lit ? C_WHITE : C_HI);
         par_range(p, &lo, &hi);
         int w = hi > lo ? (v - lo) * 48 / (hi - lo) : 0;
         cv_rect(x + 6, 50, 48, 3, C_LINE);
-        cv_rect(x + 6, 50, w, 3, lit ? C_WHITE : C_AMB);
+        cv_rect(x + 6, 50, w, 3, dim ? C_LINE : lit ? C_WHITE : C_AMB);
         if (i < 3) cv_rect(x + 59, 8, 1, 50, C_LINE);
     }
     cv_blit(0, 172);
@@ -669,6 +681,26 @@ static void text_wrap(int x, int y, int w, const char *s, uint16_t c)
 
 static const char *const NOTE_NAME[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
 static int ui_root(void) { return (proj.par[P_ROOT] + en_st.key_off) % 12; }   /* die Tonart, die gerade klingt (die Reise kann sie verschieben) */
+/* Regler ohne Wirkung (0.9, nach Messung und Audit): abgedunkelt mit kurzem Hinweis. Der Wert bleibt, er wirkt wieder,
+ * sobald der Zustand es erlaubt; das Abdunkeln erklärt nur, was gerade wirkt. Chaos bleibt überall aktiv. */
+static const char *knob_hint(int p)
+{
+    static char t[32];
+    int st = proj.par[P_STYLE] % EN_NSTYLES, k, lo0;
+    switch (p) {
+    case P_POOL: return proj.par[P_FXAUTO] == 0 ? "Auto-FX is 0" : 0;
+    case P_VRATE: case P_VDENS: case P_VTEXT: return proj.par[P_VMODE] == 0 ? "Voice is Off" : 0;
+    case P_BDEC: case P_FILLS: return st == ST_NIGHT ? "no effect in Nightwatch" : 0;
+    case P_KTUNE: case P_KDEC: case P_KCLICK: case P_SNARE: case P_CYM: case P_HUMAN:
+        return st == ST_NIGHT && proj.par[P_DLVL] == 0 ? "Drums are at 0" : 0;   /* (Drums hoch: Blast, Halftime, Tom ritual spielen) */
+    case P_TUNING:                                       /* alle vier Stimmungen ergeben denselben tiefsten Ton (Tonart, wie sie klingt) */
+        lo0 = en_low_note(0, ui_root());
+        for (k = 1; k < 4; k++) if (en_low_note(k, ui_root()) != lo0) return 0;
+        t[0] = 0; t_cat(t, "no effect in key "); t_cat(t, NOTE_NAME[ui_root()]);
+        return t;
+    default: return 0;
+    }
+}
 static const char *chord_name(int rel, char *b)
 {
     int pc = (rel + ui_root()) % 12;
@@ -783,12 +815,27 @@ static void draw_album(void)
     cv_blit(0, 124);
 }
 
+/* Seiten einer Taste: "1/2", "2/2" neben dem Namen (0.9), damit man sieht, dass die Taste weiterblättert */
+static void page_count(int x)
+{
+    static const int8_t G[][3] = {{V_GTR, V_GTR2, -1}, {V_PLAY, V_REC, -1}, {V_BASS, V_TONE, -1}, {V_DRUM, V_DRUM2, -1},
+                                  {V_MIX, V_MIX2, V_ROOM}, {V_SETUP, V_SETUP2, V_GUIDE}, {V_FX, V_VOX, -1}};
+    int g, j;
+    for (g = 0; g < (int)(sizeof G / sizeof G[0]); g++)
+        for (j = 0; j < 3; j++)
+            if (G[g][j] == ui.view) {
+                char t[6]; int n = G[g][2] >= 0 ? 3 : 2;
+                t[0] = (char)('1' + j); t[1] = '/'; t[2] = (char)('0' + n); t[3] = 0;
+                cv_text(x + 6, 6, &FONT_XS, t, C_GRAY);
+                return;
+            }
+}
 static void draw_page(void)
 {
     int p0 = PAGE_PAR[ui.view][0], i;
     char t[32];
     cv_begin(240, 96, C_BLACK);
-    cv_text(6, 2, &FONT_B, PAGE_NAME[ui.view], C_HI);
+    page_count(cv_text(6, 2, &FONT_B, PAGE_NAME[ui.view], C_HI));
     switch (ui.view) {
     case V_DRUM: case V_DRUM2: {
         uint16_t k, s, c;
@@ -911,12 +958,12 @@ static void draw_page(void)
         int k;
         for (k = 0; k < 4; k++) {
             int p = PAGE_PAR[ui.view][k];
-            int off = proj.par[P_VMODE] == 0 || (proj.par[P_VMODE] == 2 && (p == P_VRATE || p == P_VTEXT));   /* (Growl: Silben, kein Tempo, kein Text) */
+            int off = knob_hint(p) != 0;                    /* (wie unten an den Reglern; bis 0.8 auch Growl: Silben, kein Tempo, kein Text) */
             par_text(p, proj.par[p], t);
             cv_text(6, 26 + k * 13, &FONT_XS, par_name(p), off && p != P_VMODE ? C_DIM : C_GRAY);
-            cv_text(90, 26 + k * 13, &FONT_XS, off && p != P_VMODE && proj.par[P_VMODE] == 2 ? "(syllables)" : t, off && p != P_VMODE ? C_DIM : C_HI);
+            cv_text(90, 26 + k * 13, &FONT_XS, t, off && p != P_VMODE ? C_DIM : C_HI);
         }
-        cv_text(6, 80, &FONT_XS, proj.par[P_VMODE] && proj.par[P_VMODE] != 2 && en_st.vox_on && en_st.vox_text[0] ? (const char *)en_st.vox_text : "-",
+        cv_text(6, 80, &FONT_XS, proj.par[P_VMODE] && en_st.vox_on && en_st.vox_text[0] ? (const char *)en_st.vox_text : "-",
                 en_st.vox_on ? C_WHITE : C_DIM);
         break;
     }
@@ -947,13 +994,14 @@ static void draw_page(void)
             if (p == UP_NONE) continue;
             par_range(p, &lo, &hi);
             v = par_get(p);
-            cv_text(6, 28 + k * 16, &FONT_XS, par_name(p), C_GRAY);
+            int dm = knob_hint(p) != 0;
+            cv_text(6, 28 + k * 16, &FONT_XS, par_name(p), dm ? C_DIM : C_GRAY);
             if (hi - lo <= 12) {                       /* eine Auswahl: der Wert als Text */
                 par_text(p, v, t);
-                cv_text(90, 28 + k * 16, &FONT_XS, t, C_HI);
+                cv_text(90, 28 + k * 16, &FONT_XS, t, dm ? C_DIM : C_HI);
             } else {
                 cv_rect(90, 33 + k * 16, 140, 4, C_LINE);
-                cv_rect(90, 33 + k * 16, hi > lo ? (v - lo) * 140 / (hi - lo) : 0, 4, C_HI);
+                cv_rect(90, 33 + k * 16, hi > lo ? (v - lo) * 140 / (hi - lo) : 0, 4, dm ? C_DIM : C_HI);
             }
         }
         break;
@@ -962,37 +1010,60 @@ static void draw_page(void)
     cv_blit(0, 28);
     cv_begin(240, 48, C_BLACK);
     int hp = ui.knob_hi_par != UP_NONE ? ui.knob_hi_par : p0;
-    text_wrap(6, 4, 228, help_of(hp), C_GRAY);
+    if (knob_hint(hp)) { char h[40]; h[0] = 0; t_cat(h, knob_hint(hp)); t_cat(h, "."); text_wrap(6, 4, 228, h, C_HI); }
+    else text_wrap(6, 4, 228, hp == P_VMODE ? vmode_help() : help_of(hp), C_GRAY);
     cv_blit(0, 124);
 }
 
+/* Effekte, Anzeige V1 (0.9): die Tastatur F3 .. G5 als Bild, das Kürzel auf jeder Taste; weiß = Band, schwarz = Klang,
+ * Raum, Stimmen; darunter groß der zuletzt gedrückte Effekt */
+static const char *const FX_NOTE[12] = {"F", "F#", "G", "G#", "A", "A#", "B", "C", "C#", "D", "D#", "E"};
+static int key_black(int k) { int pc = k % 12; return pc == 1 || pc == 3 || pc == 5 || pc == 8 || pc == 10; }
+static void key_label(int x, int y, const char *s, uint16_t c)   /* senkrecht, Buchstabe für Buchstabe */
+{
+    char ch[2] = {0, 0};
+    for (; *s; s++, y += 9) { ch[0] = *s; cv_text(x - text_w(&FONT_T, ch) / 2, y, &FONT_T, ch, c); }
+}
 static void draw_fx(void)
 {
-    int i;
+    int k, wx = 0;
+    int16_t kx[NKEYS];
     cv_begin(240, 96, C_BLACK);
-    cv_text(6, 2, &FONT_B, "EFFECTS", C_HI);
+    page_count(cv_text(6, 2, &FONT_B, "EFFECTS", C_HI));
     cv_text(234 - text_w(&FONT_XS, "tap = on/off"), 5, &FONT_XS, "tap = on/off", C_GRAY);
-    for (i = 0; i < EN_NFX && i < 18; i++) {
-        int x = 4 + (i % 6) * 39, y = 24 + (i / 6) * 24;
-        int on = en_st.fx_on >> i & 1u, lat = (ui.fx_latched >> i & 1u) && on;
-        cv_rect(x, y, 37, 21, on ? C_HI : C_LINE);
-        cv_text(x + (37 - text_w(&FONT_XS, EN_FX_SHORT[i])) / 2, y + 4, &FONT_XS, EN_FX_SHORT[i], on ? C_BLACK : C_GRAY);
-        if (lat) cv_rect(x + 2, y + 17, 33, 2, C_WHITE);
+    for (k = 0; k < NKEYS; k++) {                        /* weiße Tasten: 16 zu 15 Pixel */
+        if (key_black(k)) { kx[k] = (int16_t)wx; continue; }
+        int i = k < EN_FX_KEYS ? EN_FX_KEY[k] : -1, on = i >= 0 && (en_st.fx_on >> i & 1u), last = ui.fx_last == k + 1;
+        uint16_t bg = i < 0 ? RGB(40, 42, 48) : on ? C_WHITE : last ? RGB(205, 210, 220) : RGB(150, 155, 166);
+        kx[k] = (int16_t)wx;
+        cv_rect(wx, 19, 14, 77, bg);
+        if (i >= 0) key_label(wx + 7, 56, EN_FX_SHORT[i], C_BLACK);
+        if (i >= 0 && (ui.fx_latched >> i & 1u) && on) cv_rect(wx + 2, 52, 10, 2, C_HI);
+        wx += 15;
+    }
+    for (k = 0; k < NKEYS; k++) {                        /* schwarze Tasten darüber, auf der Grenze */
+        if (!key_black(k)) continue;
+        int i = k < EN_FX_KEYS ? EN_FX_KEY[k] : -1, on = i >= 0 && (en_st.fx_on >> i & 1u), last = ui.fx_last == k + 1;
+        int x = kx[k] - 5;
+        cv_rect(x, 19, 10, 38, C_BLACK);
+        cv_rect(x + 1, 19, 8, 37, i < 0 ? RGB(22, 22, 26) : on ? C_HI : last ? RGB(70, 66, 58) : RGB(48, 50, 58));
+        if (i >= 0) key_label(x + 5, 19, EN_FX_SHORT[i], on ? C_BLACK : C_WHITE);
+        if (i >= 0 && (ui.fx_latched >> i & 1u) && on) cv_rect(x + 2, 53, 6, 2, C_WHITE);
     }
     cv_blit(0, 28);
     cv_begin(240, 48, C_BLACK);
-    for (i = 18; i < EN_NFX; i++) {
-        int j = i - 18, x = 4 + (j % 9) * 26, y = 0;
-        int on = en_st.fx_on >> i & 1u, lat = (ui.fx_latched >> i & 1u) && on;
-        cv_rect(x, y, 24, 20, on ? C_HI : C_LINE);
-        cv_text(x + (24 - text_w(&FONT_T, EN_FX_SHORT[i])) / 2, y + 4, &FONT_T, EN_FX_SHORT[i], on ? C_BLACK : C_GRAY);
-        if (lat) cv_rect(x + 2, y + 17, 20, 2, C_WHITE);
-    }
-    /* der zuletzt berührte Effekt mit vollem Namen */
+    cv_text(6, 0, &FONT_T, "WHITE = BAND", C_WHITE);
+    cv_text(234 - text_w(&FONT_T, "BLACK = SOUND + VOICES"), 0, &FONT_T, "BLACK = SOUND + VOICES", C_HI);
     {
-        int last = -1;
-        for (i = 0; i < EN_NFX; i++) if (en_st.fx_on >> i & 1u) last = i;
-        cv_text(6, 26, &FONT_S, last >= 0 ? EN_FX_NAME[last] : "Key = effect (F3 .. C#5)", last >= 0 ? C_WHITE : C_DIM);
+        int lk = ui.fx_last - 1, i = lk >= 0 && lk < EN_FX_KEYS ? EN_FX_KEY[lk] : -1;
+        if (i >= 0) {
+            char t[40];
+            cv_text(6, 12, &FONT_B, EN_FX_NAME[i], en_st.fx_on >> i & 1u ? C_WHITE : C_GRAY);
+            t[0] = 0; t_cat(t, FX_NOTE[lk % 12]); { char n[4]; t_int(n, 3 + (lk + 5) / 12); t_cat(t, n); }
+            t_cat(t, key_black(lk) ? " - sound, room, voices" : " - band");
+            t_cat(t, (ui.fx_latched >> i & 1u) && (en_st.fx_on >> i & 1u) ? " - latched" : " - hold or tap");
+            cv_text(6, 36, &FONT_T, t, C_GRAY);
+        } else cv_text(6, 14, &FONT_S, "Key = effect (F3 .. C5)", C_DIM);
     }
     cv_blit(0, 124);
 }
@@ -1108,9 +1179,11 @@ static void keys_input(uint32_t keys)
         ui.touch_t = now;
         if (up && ui.key_note[k]) { ui.key_note[k] = 0; en_key(53 + (int)k, 0); continue; }   /* (bis 20.12.: nach FX blieb der Ton hängen) */
         if (is_fx_mode() || ui.key_fx[k]) {
-            int i = (int)k;
-            if (i >= EN_NFX) continue;                       /* (die obersten Tasten: kein Effekt) */
+            int i = k < EN_FX_KEYS ? EN_FX_KEY[k] : -1;      /* (0.9: die Belegung ist eine Tabelle; bis 0.8 Taste = Effekt-Nummer) */
+            if (up && ui.key_fx[k]) i = ui.key_fx[k] - 1;    /* (das Loslassen gehört zum Effekt, den die Taste beim Drücken bekam) */
+            if (i < 0) { if (down) { ui.fx_last = 0; ui_say("FREE KEY", ""); ui.redraw = 1; } continue; }
             if (down) {
+                ui.fx_last = (int)k + 1;
                 if (ui.btn >> B_FX & 1u) ui.fx_used = 1;
                 ui.key_t[k] = now;
                 if ((ui.fx_latched >> i & 1u) && (en_st.fx_on >> i & 1u)) { ui.fx_latched &= ~(1u << i); en_fx(i, 0); ui.key_unlatch[k] = 1; }
@@ -1224,7 +1297,7 @@ static void input(void)
             if (k == B_EDIT && ui.edit_t) {
                 if (ui.view == V_ALBUM) {                     /* Album: den gemerkten Song laden */
                     fav_t *f = &riffs_store.fav[ui.fav_slot];
-                    if (f->used) { pend_cancel(); ui.style_t = 0; project_style(f->style); en_new_song(f->seed); ui_say("LOADED", ""); }   /* (bis 20.12. lief der Stil-Timer weiter) */
+                    if (f->used) { pend_cancel(); ui.style_t = 0; project_style(f->style); en_new_song_form(f->seed, f->rsv[0]); ui_say("LOADED", ""); }   /* (bis 20.12. lief der Stil-Timer weiter; 0.9: die Songform des Favoriten, alte = 0) */
                     else ui_say("SLOT EMPTY", "");
                 } else { en_bann(!en_st.bann); ui_say("LOOP", en_st.bann ? "OFF" : "ON: THE PART LOOPS"); }
                 ui.edit_t = 0;
@@ -1236,7 +1309,7 @@ static void input(void)
             if (k == B_SAVE && ui.save_t) {
                 if (ui.view == V_ALBUM) {
                     fav_t *f = &riffs_store.fav[ui.fav_slot];
-                    f->seed = en_st.seed; f->style = (uint8_t)proj.par[P_STYLE]; f->used = 1;
+                    f->seed = en_st.seed; f->style = (uint8_t)proj.par[P_STYLE]; f->used = 1; f->rsv[0] = en_st.form;   /* (0.9: die Songform) */
                     ui.riffs_dirty = 1;
                 }
                 int a = project_save(), b = riffs_save();   /* (bis 20.12. meldete das Album STORED vor dem Schreiben) */
@@ -1317,7 +1390,11 @@ static void lights(void)
     if (ui.dirty || ui.riffs_dirty) b |= 1u << B_SAVE;
     if (en_st.bann) b |= 1u << B_EDIT;
     if (is_fx_mode()) {
-        for (k = 0; k < NKEYS && k < EN_NFX; k++) { if (en_st.fx_on >> k & 1u) kl |= 1u << k; else kd |= 1u << k; }
+        for (k = 0; k < NKEYS && k < EN_FX_KEYS; k++) {     /* belegt schwach, an hell, frei aus */
+            int i = EN_FX_KEY[k];
+            if (i < 0) continue;
+            if (en_st.fx_on >> i & 1u) kl |= 1u << k; else kd |= 1u << k;
+        }
     } else if (proj.par[P_KEYS] == KEYS_ARR) {
         for (k = 0; k < NKEYS; k++) if (arr_action((int)k) >= 0) kd |= 1u << k;
         if (en_st.part_next != 0xFF) for (k = 0; k < NKEYS; k++) if (arr_action((int)k) == en_st.part_next) kl |= 1u << k;

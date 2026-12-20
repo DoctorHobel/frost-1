@@ -17,6 +17,11 @@ _h = open("app/dsp/frost.h").read(); _e = _re.sub(r"/\*.*?\*/", "", _h[_h.index(
 PI = {n: i for i, n in enumerate(_re.findall(r"\b(P_[A-Z0-9_]+)\b", _e))}
 _c = open("app/dsp/frost.c").read()
 FXI = {n: i for i, n in enumerate(_re.findall(r'"([^"]*)"', _re.search(r"EN_FX_NAME\[EN_NFX\] = \{(.*?)\};", _c, _re.S).group(1)))}
+# die Effekt-Tasten (0.9): Taste -> Effekt aus der Tabelle EN_FX_KEY; KEY[Effekt] = Taste (None: keine Taste)
+_fxe = _re.findall(r"\b(FX_[A-Z]+)\b", _re.search(r"enum \{\s*FX_BLAST(.*?)\};", _c, _re.S).group(0))
+_tab = _re.sub(r"/\*.*?\*/", "", _re.search(r"EN_FX_KEY\[EN_FX_KEYS\] = \{(.*?)\};", _c, _re.S).group(1), flags=_re.S)
+FXKEY = [(_fxe.index(t) if t != "-1" else -1) for t in _re.findall(r"FX_[A-Z]+|-1", _tab)]
+KEY = {i: (FXKEY.index(i) if i in FXKEY else None) for i in range(len(_fxe))}
 
 def finding(area, ok, what, detail=""):
     FINDINGS.append({"area": area, "ok": bool(ok), "what": what, "detail": detail})
@@ -263,11 +268,21 @@ cc = load(f"{calm_d}/a.wav")
 NAMES = ["Blast jetzt", "Halftime", "Raserei", "Feedback", "Pick-Slide", "Dive", "Dissonanz", "Harmonie", "Palm Mute",
          "Fill", "Becken-Wand", "Tom-Ritual", "Glocke", "Reverse", "Ewiger Hall", "Keller",
          "Schrei", "Growl", "Fluestern", "Moenchschor", "Sturm"]        # (Zerfall, Stutter, Pumpen, Gate: gestrichen am 19.12.)
-SCREAM_OFF = FXI["Scream (off)"]                                  # Schrei: abgeschaltet (19.12.), die Taste bleibt stumm
+OFF = {FXI["Scream (off)"], FXI["Growl (off)"]}                  # Schrei abgeschaltet (19.12.), Growl gestrichen (0.9): keine Taste
 finding("Tests", len(NAMES) == len(FXI), "Die Effektliste des Tests passt zur Firmware", f"{len(NAMES)} im Test, {len(FXI)} in der Firmware")
+# die Belegung (0.9): 19 Effekte, jeder genau eine Taste; Storm auf C#4, G#4 und C#5 frei; weiß = Band, schwarz = Klang/Raum/Stimmen
+BLACK = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25}
+band = {FXI[n] for n in ("Blast now", "Halftime", "Frenzy", "Fill", "Cymbal wall", "Tom ritual", "Palm Mute", "Pick slide", "Dive", "Harmony", "Dissonance", "Feedback")}
+on_keys = [i for i in FXKEY if i >= 0]
+okmap = (len(on_keys) == 19 and len(set(on_keys)) == 19 and not (OFF & set(on_keys)) and FXKEY[8] == FXI["Storm"] and FXKEY[15] == -1 and FXKEY[20] == -1
+         and all((k in BLACK) == (FXKEY[k] not in band) for k in range(len(FXKEY)) if FXKEY[k] >= 0))
+finding("Effekte", okmap, "Tasten-Tabelle: 19 Effekte, weiss = Band, schwarz = Klang/Raum/Stimmen, Storm C#4, G#4/C#5 frei",
+        " ".join(f"{k}:{NAMES[i]}" for k, i in enumerate(FXKEY) if i >= 0))
 fx_res = []
 for i, nm in enumerate(NAMES):
-    d, log = run(f"fx{i:02d}", fxl(i, i in CALM))
+    if i in OFF:                                    # ohne Taste: die freien Tasten G#4 und C#5 bleiben stumm (unten geprüft)
+        continue
+    d, log = run(f"fx{i:02d}", fxl(KEY[i], i in CALM))
     x = load(f"{d}/a.wav")
     ref = cc if i in CALM else c
     t0, t1 = ONESHOT.get(i, (3.2, 7))
@@ -287,14 +302,45 @@ for i, nm in enumerate(NAMES):
         audible = audible or UNIT.get(i, False); extra = ", Einzeltest " + ("ok" if UNIT.get(i) else "FEHLT")
     back = rs < 1.0 and rf < 2.5 and abs(rl) < 1.5
     fx_res.append((i, nm, sd, fd, dl, rs, rf, rl))
-    if i == SCREAM_OFF:
-        finding("Effekte", not audible, f"{nm}: abgeschaltet, die Taste bleibt stumm", f"Klangfarbe {sd:.1f} / fein {fd:.1f} dB, Pegel {dl:+.1f} dB")
-        continue
     finding("Effekte", audible, f"{nm}: deutlich hoerbar", f"Klangfarbe {sd:.1f} / fein {fd:.1f} dB, Pegel {dl:+.1f} dB{extra}")
     finding("Effekte", back, f"{nm}: nach dem Loesen wieder normal", f"Rest: {rs:.1f} / fein {rf:.1f} dB, Pegel {rl:+.1f} dB")
 
+for k, nm in ((15, "G#4"), (20, "C#5")):          # freie Tasten: kein Klang, kein Effekt
+    d, log = run(f"fx_free{k}", fxl(k, False) + ["expect fx 0"])
+    x = load(f"{d}/a.wav"); E, cE = win(x, 3.2, 7), win(c, 3.2, 7)
+    finding("Effekte", sdist(cE, E) < 1.0 and fdist(cE, E) < 2.0 and "FAIL" not in log, f"Freie Taste {nm}: stumm, kein Effekt",
+            f"Klangfarbe {sdist(cE, E):.1f} / fein {fdist(cE, E):.1f} dB")
+# kein Effekt hängt: jede belegte Taste drücken, FX-Taste los, Taste los (das Loslassen gehört zur Taste); dann tippen und lösen
+lines = ["wait 4000", "tap EDIT"]
+for k, i in enumerate(FXKEY):
+    if i < 0 or i in (FXI["Reverse"], FXI["Fill"], FXI["Pick slide"], FXI["Bell"]): continue   # (Einmal-Effekte enden von selbst)
+    lines += ["press FX", f"key {k} down", "wait 400", "release FX", "wait 200", f"key {k} up", "wait 300", f"expect fx 0"]
+    lines += ["tap FX", f"tapkey {k}", "wait 600", f"tapkey {k}", "wait 300", "tap FX", "tap FX", "wait 100", "expect fx 0"]
+d, log = run("fx_nohang", lines)
+finding("Effekte", "FAIL" not in log, "Kein Effekt haengt: jede Taste gehalten (FX zuerst los) und getippt/geloest", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
+# Regler ohne Wirkung (0.9): abgedunkelt mit Hinweis, der Wert bleibt; Chaos bleibt aktiv
+d, log = run("dim_rules", ["wait 1000", "tap FX", "wait 100", "expect dimmed 4", "spin K2 20", "wait 100", "expect dimmed 0", "spin K3 1", "spin K2 -20",
+                           "wait 100", "expect dimmed 4", "shot fx_dim.png", "tap FX", "wait 100", "expect dimmed 14", "spin K1 1", "wait 100", "expect dimmed 0",
+                           "spin K1 -1", "tap FX", "tap LFO", "tap LFO", "wait 100", "expect dimmed 2", "shot key_dim.png", "spin K1 -2", "wait 100", "expect dimmed 0",
+                           "spin K1 2", "tap HOME", "wait 100", "expect dimmed 0"])
+finding("Bedienung", "FAIL" not in log, "Regler ohne Wirkung: Auto pool bei Auto-FX 0, Vocals bei Voice Off, Tuning in E; Wert bleibt, Chaos aktiv",
+        "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
+d, log = run("dim_night", START + ["turn PRESET 1 120"] * 6 + ["wait 2000", "expect style 7", "tap SEQ", "wait 100", "expect dimmed 14", "shot drum_dim.png",
+                           "tap SEQ", "wait 100", "expect dimmed 15", "tap LFO", "wait 100", "expect dimmed 2", "tap SEL", "spin K1 70", "tap SEQ", "wait 100",
+                           "expect dimmed 0", "tap SEQ", "wait 100", "expect dimmed 4"], prelude=False)
+finding("Bedienung", "FAIL" not in log, "Nightwatch: Bass-Decay und Fills abgedunkelt; Kick, Snare, Becken, Human nur bei Drums 0",
+        "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
+# Auto pool umschalten: ein vorgemerkter Whisper startet nicht mehr (Unit-Test), von Hand gespielte Effekte bleiben
+# LEDs im FX-Modus: belegt schwach, an hell, frei aus
+d, log = run("fx_leds", ["wait 3000", "tap EDIT", "tap FX", f"tapkey {KEY[FXI['Storm']]}", "wait 300", "leds"])
+WK, BK = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26], [1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25]
+ch = lambda k: "#" if FXKEY[k] == FXI["Storm"] else "+" if FXKEY[k] >= 0 else "."
+want = "white " + "".join(ch(k) for k in WK) + " black " + "".join(ch(k) for k in BK)
+m = _re.search(r"white \S+ black \S+", log)
+ok = bool(m) and m.group(0) == want
+finding("Effekte", ok, "LEDs im FX-Modus: belegt schwach, an hell, frei aus", (m.group(0) if m else log[-200:]) + ("" if ok else " (erwartet " + want + ")"))
 # Halten statt tippen: nur solange gedrückt
-d, log = run("fx_hold", ["wait 6000", "tap EDIT", "tap FX", "wav a.wav", "wait 2000", "key 15 down", "wait 2000", "key 15 up", "wait 5000"])
+d, log = run("fx_hold", ["wait 6000", "tap EDIT", "tap FX", "wav a.wav", "wait 2000", f"key {KEY[FXI['Basement']]} down", "wait 2000", f"key {KEY[FXI['Basement']]} up", "wait 5000"])
 x = load(f"{d}/a.wav")
 finding("Effekte", sdist(win(c, 4.5, 6.5), win(x, 4.5, 6.5)) < 1.0, "Effekt gehalten (Keller): endet mit dem Loslassen",
         f"Rest {sdist(win(c, 4.5, 6.5), win(x, 4.5, 6.5)):.1f} dB")
@@ -348,10 +394,11 @@ lines += ["spin K2 -100", "tap FX", "wait 12000", "expect vox 0", "expect choir 
 d, log = run("autofx_long", lines, prelude=False)
 finding("Effekte", "FAIL" not in log, "Auto-FX 100, 154 s, sieben Stilwechsel: danach keine haengende Stimme, kein haengender Chor",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
-# von Hand: Schrei und Growl eingerastet, beide wieder gelöst
-d, log = run("vox_manual", ["wait 6000", "tap FX", "tapkey 18", "wait 1500", "tapkey 17", "wait 1500", "tapkey 17", "wait 300", "tapkey 18", "wait 3000",
-                            "expect vox 0", "tapkey 19", "wait 2000", "tapkey 19", "wait 8000", "expect choir 0"])
-finding("Effekte", "FAIL" not in log, "Fluestern + Growl eingerastet und geloest, Chor an und aus: nichts haengt", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
+# von Hand: Flüstern eingerastet und gelöst, Chor an und aus
+KW, KC = KEY[FXI["Whisper"]], KEY[FXI["Monk choir"]]
+d, log = run("vox_manual", ["wait 6000", "tap FX", f"tapkey {KW}", "wait 3000", f"tapkey {KW}", "wait 3000",
+                            "expect vox 0", f"tapkey {KC}", "wait 2000", f"tapkey {KC}", "wait 8000", "expect choir 0"])
+finding("Effekte", "FAIL" not in log, "Fluestern eingerastet und geloest, Chor an und aus: nichts haengt", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 d, log = run("home_cycle", ["wait 2000", "tap ENV", "tap HOME", "expect view 0", "tap HOME", "expect view 1", "tap HOME", "expect view 2",
                              "tap HOME", "expect view 0", "tap HOME", "tap HOME", "tap HOME", "expect view 0"])
 finding("Bedienung", "FAIL" not in log, "HOME: Song -> Album -> Bild -> Song, aus dem Bild zurueck zum Song", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
@@ -562,7 +609,7 @@ finding("Generator", all(same), "Gleicher Seed ergibt bitgleich gleiches Audio (
 # Stimmen (Schrei, Growl, Flüstern) solo: sie singen Phrasen mit Atempausen, sind gedoppelt (links und rechts nicht gleich)
 # und setzen beim Drücken sofort ein (die erste Silbe auf dem nächsten 16tel)
 VMUTE = [f"t=0 set={PI[p]}:0" for p in ("P_FXAUTO", "P_VMODE", "P_GLVL", "P_GLVL2", "P_LLVL", "P_BLVL", "P_DLVL", "P_ATMO", "P_WIND")]
-for fx, nm in ((FXI["Growl"], "Growl"), (FXI["Whisper"], "Fluestern")):
+for fx, nm in ((FXI["Whisper"], "Fluestern"),):
     f = f"{OUT}/vox_{fx}.wav"
     subprocess.run([SK, "0", "14", f, "666"] + VMUTE + [f"t=1 fxon={fx}"], capture_output=True, check=True)
     w = wave.open(f); x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2).astype(float) / 32768
@@ -576,8 +623,10 @@ for fx, nm in ((FXI["Growl"], "Growl"), (FXI["Whisper"], "Fluestern")):
     finding("Stimmen", rc < 0.9, f"{nm}: gedoppelt (links und rechts nicht gleich)", f"Korrelation {rc:.2f}")
     finding("Stimmen", onset < 0.25, f"{nm}: setzt beim Druecken sofort ein", f"nach {onset * 1000:.0f} ms")
 # Speicherstände von 0.3.1-beta (Format 3) und 0.4-beta (Format 4, mit dem Generator-Schalter) laden; Setup 2 ohne Schalter
-d, log = run("gen_saves", ["wait 3000", "expect migrate_v3 1", "expect migrate_v4 1", "expect migrate_v5 1", "tap GLO", "tap GLO", "wait 300", "shot setup2.png"])
-finding("Generator", "FAIL" not in log, "Speicherstaende 0.3.1 und 0.4-beta laden (der Generator-Schalter faellt weg)",
+d, log = run("gen_saves", ["wait 3000", "expect migrate_v3 1", "expect migrate_v4 1", "expect migrate_v5 1", "expect migrate_v6 1", "expect migrate_matrix 1",
+                           "expect exact08_store 1", "reboot", "wait 300", "tap HOME", "wait 600", "expect exact08_check 1", "tap SAVE", "wait 300",
+                           "reboot", "wait 300", "tap HOME", "wait 600", "expect exact08_check 1", "tap GLO", "tap GLO", "wait 300", "shot setup2.png"])
+finding("Generator", "FAIL" not in log, "Speicherstaende 0.3.1, 0.4, 0.6 (Format 5) und 0.8 (Format 6) laden; Matrix: alle Stilplaetze, volle Riffbank, Exact-Riffs, Favoriten",
         "ok" if "FAIL" not in log else log[log.find("FAIL"):][:200])
 
 # Fixes vom 20.12.: eine gehaltene Taste über die FX-Seite; der Mood-Screen weckt, ohne das Tempo zu ändern

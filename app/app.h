@@ -22,9 +22,10 @@
 enum { OBJ_PROJ, OBJ_PANEL, OBJ_RIFFS, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
 #define PROJ_MAGIC 0x3154524Fu           /* "ORT1" */
-#define PROJ_FORMAT 6u                  /* 2: Stilprofile (Tonart je Stil, neue Rezepte); 3: Akkordfolge (P_PROG); 4: Generator (P_GEN);
+#define PROJ_FORMAT 7u                  /* 2: Stilprofile (Tonart je Stil, neue Rezepte); 3: Akkordfolge (P_PROG); 4: Generator (P_GEN);
                                            5: nur noch Generator v2 (ohne P_GEN, dieselben Werte wie 3);
-                                           6: Mixer (Gitarre 2) und Vocals (Stimme, Tempo, Dichte, Text) */
+                                           6: Mixer (Gitarre 2) und Vocals (Stimme, Tempo, Dichte, Text);
+                                           7: Akzente, Auto pool, Out level, Click; Stimme nur noch Aus / Whisper */
 #define RIFFS_MAGIC 0x31464952u          /* "RIF1" */
 #define NFAV 8
 
@@ -39,7 +40,7 @@ typedef struct {
 
 typedef struct {
     uint32_t seed;
-    uint8_t style, used, rsv[2];
+    uint8_t style, used, rsv[2];         /* rsv[0] (0.9): die Songform (0: bis 0.8, alte Favoriten behalten ihre Form) */
 } fav_t;
 typedef struct {
     uint32_t magic;
