@@ -4,6 +4,9 @@
 #include "frost.h"
 #include "fastmath.h"
 #include <stddef.h>
+#if defined(EN_HOST) || defined(PLAT_HOST)
+#include <stdlib.h>                       /* (getenv: Hörvergleich im Simulator) */
+#endif
 
 #if defined EN_HOST || defined PLAT_HOST
 #define EN_POOL
@@ -249,11 +252,16 @@ static float step_phase;                 /* der Bruchteil im 16tel, 0..1 (die Uh
 void en_cpu(int pct) { cpu_pct = pct; }
 
 /* ================================================================== Zufall, Mathe */
-static uint32_t rng = 0x9E3779B9u;   /* für den Klang (Rauschen, Streuung) */
+static uint32_t rng = 0x9E3779B9u;   /* die Steuerung (Anschläge, Auto-FX, Reise): je Song aus dem Seed (seit 0.8) */
+static uint32_t rng_a = 0x2545F491u; /* das Rauschen im Klang (Klick, Snare, Becken, Wind) und neue Seeds; bis 0.7 lief es über rng,
+                                        dann verschob jeder leisere oder lautere Anschlag die Zufallsfolge der Steuerung */
 static uint32_t srng = 1u;           /* für die Komposition (aus dem Seed: ein Song ist wiederholbar) */
 static inline uint32_t xr(uint32_t *s) { uint32_t x = *s; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return *s = x; }
-static inline float frand(void) { return (float)(xr(&rng) >> 8) * (1.0f / 16777216.0f); }
+static inline uint32_t xrm(uint32_t *s)  /* xorshift, durchmischt (0.8): direkt aufeinanderfolgende Werte hängen nicht mehr zusammen */
+{ uint32_t x = xr(s); x ^= x >> 16; x *= 0x7FEB352Du; x ^= x >> 15; x *= 0x846CA68Bu; x ^= x >> 16; return x; }
+static inline float frand(void) { return (float)(xrm(&rng) >> 8) * (1.0f / 16777216.0f); }
 static inline float fnoise(void) { return frand() * 2.0f - 1.0f; }
+static inline float anoise(void) { return (float)(xr(&rng_a) >> 8) * (2.0f / 16777216.0f) - 1.0f; }   /* (im Klang, je Sample) */
 static uint32_t rng_h = 0x6C8E9CF5u;   /* das Rauschen von KVLT (eigener Zufall: der Rest der Kette läuft einen Block später) */
 static inline float hnoise(void) { return (float)(xr(&rng_h) >> 8) * (2.0f / 16777216.0f) - 1.0f; }
 static inline float crand(void) { return (float)(xr(&srng) >> 8) * (1.0f / 16777216.0f); }
@@ -379,20 +387,43 @@ typedef struct {
     float g1, g2, g3, bias0;
     float fb_in;                        /* Feedback / Pick-Slide in den Verstärker */
     float makeup;                       /* Pegelausgleich: wenig Gain klingt sonst leiser */
+    float acc;                          /* Akzent des letzten Anschlags (nach dem Amp; 1 = keiner) */
 } gtr_t;
 static gtr_t gtr[3];                    /* 0 links, 1 rechts, 2 Lead */
-static int tone_char = -1, tone_gain = -1;
+static int tone_char = -1, tone_gain = -1, tone_body = -1, tone_atmo = -1;
+static float body_carve = 1.0f;          /* Platz für die Fläche: über dem ATMO des Stils baut sich die Anhebung bei 170 Hz bis ATMO 100 ab
+                                            (1 = ganz; Befund 20.12.: der Gitarrenkörper verdeckte Fläche und ATMO-Regler) */
+static int tone_atmo_def = 40;
+/* Körper (Tiefmitten, seit 0.8): wie viel der Grundtöne vor der Verzerrung bleibt und wie die Box um 170 Hz anhebt.
+ * 0 = bis 0.7 (Vergleich), 1 moderat, 2 deutlich; je Stil in style_tab.h (ST_BODY). Je Stufe: Hochpass vor dem Amp
+ * (a - b * Charakter), Hochpass zwischen den Stufen, Box-Hochpass (a - b * Charakter, Güte), Box-Anhebung (Hz, Güte, dB a + b * Charakter) */
+typedef struct { float th0, th1, is, ch0, ch1, chq, lof, loq, log0, log1; } body_t;
+static const body_t BODY[3] = {
+    {700.0f, 480.0f, 140.0f, 150.0f, 80.0f, 1.0f, 115.0f, 1.2f, -2.0f, 7.0f},
+    {250.0f, 120.0f, 85.0f, 85.0f, 20.0f, 0.8f, 170.0f, 0.8f, 9.0f, 1.0f},
+    {160.0f, 60.0f, 80.0f, 80.0f, 10.0f, 0.8f, 170.0f, 0.8f, 11.0f, 0.0f}};
+#if defined(EN_HOST) || defined(PLAT_HOST)
+static int en_body_force = -1;          /* Hörproben: eine Stufe für alle Stile (-1: die des Stils) */
+static int en_hold_force = -1;          /* Hörproben: Stufe bei gehaltenen Akkorden (-1: die des Stils) */
+static body_t body_test;                /* Hörvergleich: FROST_BODY=3 mit FROST_BODYDEF="th0,th1,is,ch0,ch1,chq,lof,loq,log0,log1" */
+#endif
 
-static void gtr_tone(gtr_t *g, int ch, int gain, int lead)
+static void gtr_tone(gtr_t *g, int ch, int gain, int lead, int body, int atmo)
 {
     float c = (float)ch * 0.01f, gn = (float)gain * 0.01f;
-    bq_set(&g->tight, HP, 700.0f - 480.0f * c, 0.6f, 0);
+    const body_t *B = &BODY[body >= 0 && body < 3 ? body : 0];
+#if defined(EN_HOST) || defined(PLAT_HOST)
+    if (body == 3) B = &body_test;                  /* Hörvergleich: eine Stufe aus FROST_BODYDEF */
+#endif
+    bq_set(&g->tight, HP, B->th0 - B->th1 * c, 0.6f, 0);
     bq_set(&g->mid_in, PK, 1000.0f, 0.7f, 6.0f - 2.0f * c);
     bq_set(&g->is1lp, LP, 6500.0f, 0.7f, 0);
-    bq_set(&g->is1hp, HP, 140.0f, 0.7f, 0);
+    bq_set(&g->is1hp, HP, B->is, 0.7f, 0);
     bq_set(&g->is2lp, LP, 7500.0f, 0.7f, 0);
-    bq_set(&g->c_hp, HP, 150.0f - 80.0f * c, 1.0f, 0);
-    bq_set(&g->c_lo, PK, 115.0f, 1.2f, -2.0f + 7.0f * c);
+    bq_set(&g->c_hp, HP, B->ch0 - B->ch1 * c, B->chq, 0);
+    float lg = B->log0 + B->log1 * c;
+    if (body && atmo > tone_atmo_def && lg > 0.0f) lg -= body_carve * lg * (float)(atmo - tone_atmo_def) / (float)(100 - tone_atmo_def);
+    bq_set(&g->c_lo, PK, B->lof, B->loq, lg);
     bq_set(&g->c_sc, PK, 420.0f, 0.8f, 1.0f - 8.0f * c);
     bq_set(&g->c_pk, PK, 3300.0f - 1300.0f * c, 1.1f, 7.0f - 4.0f * c);
     bq_set(&g->c_pk2, PK, 4300.0f, 2.0f, 3.0f - 1.5f * c);
@@ -425,7 +456,7 @@ static inline float gtr_tick(gtr_t *g, float mute)
     x = bq(&g->c_hp, x); x = bq(&g->c_lo, x); x = bq(&g->c_sc, x); x = bq(&g->c_pk, x);
     x = bq(&g->c_pk2, x); x = bq(&g->c_lp1, x); x = bq(&g->c_lp2, x); x = bq(&g->c_n, x);
     g->art += (1.0f - g->art) * 0.0045f;
-    x *= g->art * g->makeup;
+    x *= g->art * g->makeup * g->acc;
     { float ax = fm_fabsf(x); if (ax > g->peak) g->peak = ax; }
     return x;
 }
@@ -481,7 +512,7 @@ static inline float kick_tick(void)
     kick.ph += f * (1.0f / SR); if (kick.ph >= 1.0f) kick.ph -= 1.0f;
     float y = sin_t(kick.ph) * kick.amp;
     kick.amp *= kick.dec;
-    if (kick.click > 1e-4f) { y += bq(&kick.chp, fnoise() * kick.click) * 0.9f; kick.click *= 0.985f; }
+    if (kick.click > 1e-4f) { y += bq(&kick.chp, anoise() * kick.click) * 0.9f; kick.click *= 0.985f; }
     return bq(&kick.hpo, ftanh(y * 1.6f));
 }
 static void snare_trig(float v)
@@ -497,7 +528,7 @@ static inline float snare_tick(void)
     snare.ph += snare.f * (1.0f / SR); if (snare.ph >= 1.0f) snare.ph -= 1.0f;
     float t = sin_t(snare.ph) * snare.ta;
     snare.ta *= 0.99945f;
-    float n = bq(&snare.hp, bq(&snare.bp, fnoise())) * snare.na;
+    float n = bq(&snare.hp, bq(&snare.bp, anoise())) * snare.na;
     snare.na *= 0.99975f;
     return ftanh((0.6f * t + 1.4f * n) * 1.3f);
 }
@@ -517,7 +548,7 @@ static inline float metal_tick(metal_t *m)
         m->ph[i] += MF[i] * m->mul * (1.0f / SR); if (m->ph[i] >= 1.0f) m->ph[i] -= 1.0f;
         s += m->ph[i] < 0.5f ? 1.0f : -1.0f;
     }
-    s = s * (1.0f / 6.0f) * (1.0f - m->noise) + fnoise() * m->noise;
+    s = s * (1.0f / 6.0f) * (1.0f - m->noise) + anoise() * m->noise;
     float y = bq(&m->h2, bq(&m->h1, s)) * m->env;
     m->env *= m->dec;
     return y;
@@ -528,7 +559,7 @@ static inline float tom_tick(void)
     if (tom.amp < 1e-5f) return 0.0f;
     tom.ph += tom.f * (1.0f + 0.5f * tom.fenv) * (1.0f / SR); if (tom.ph >= 1.0f) tom.ph -= 1.0f;
     tom.fenv *= 0.9985f;
-    float y = sin_t(tom.ph) * tom.amp + fnoise() * tom.amp * 0.08f * tom.fenv;
+    float y = sin_t(tom.ph) * tom.amp + anoise() * tom.amp * 0.08f * tom.fenv;
     tom.amp *= tom.dec;
     return ftanh(y * 1.4f);
 }
@@ -553,7 +584,7 @@ static inline float bass_tick(void)
         bq_set(&bass.lp2, LP, fc * 1.5f, 0.7f, 0);
     }
     bass.ph += bass.f / dive_mul * (1.0f / SR); if (bass.ph >= 1.0f) bass.ph -= 1.0f;
-    float s = 2.0f * bass.ph - 1.0f + fnoise() * 0.6f * bass.click;
+    float s = 2.0f * bass.ph - 1.0f + anoise() * 0.6f * bass.click;
     bass.click *= 0.96f;
     float y = bq(&bass.lp2, bq(&bass.lp, s)) * bass.amp;
     bass.amp *= bass.adec;
@@ -600,7 +631,7 @@ static inline float wind_tick(void)
         float c = 650.0f + 420.0f * sin_t(wind.lfo * 0.11f) + 180.0f * sin_t(wind.lfo * 0.37f);
         bq_set(&wind.bp, BP, c, 2.5f, 0);
     }
-    return bq(&wind.bp, fnoise()) * wind.lvl;
+    return bq(&wind.bp, anoise()) * wind.lvl;
 }
 
 /* ================================================================== Stimmen (Formantsynthese nach Klatt)
@@ -638,7 +669,7 @@ static const vxs_t VXS[3] = {
 static float vox_dl[VDL] EN_POOL;
 typedef struct {
     int kind, snd;                       /* kind: 0 aus (klingt aus), FX_SCREAM, FX_GROWL, FX_WHISPER; snd: 0..2 (Klang) */
-    uint32_t rng;
+    uint32_t rng, trng;                  /* rng: das Rauschen der Stimme; trng: Zeilen, Wörter, Silben, Tonhöhe (je Song aus dem Seed) */
     float ph, f0, fcur, bend, btgt, bspeed, amp, tgt, env, envt, sh, rough, rought, lfo, pe, pdk;
     float fv[4], ft[4], cons, cgap, ccut, r;
     bq_t f[4], hp, lp, cf;
@@ -651,6 +682,7 @@ typedef struct {
 static vox_t vox;
 static int vox_root = 52;                /* der Akkordgrundton jetzt (MIDI, C3 + Tonklasse) */
 static inline float vrand(void) { vox.rng = vox.rng * 1664525u + 1013904223u; return (float)(vox.rng >> 8) * (1.0f / 16777216.0f); }
+static inline float vtrand(void) { vox.trng = vox.trng * 1664525u + 1013904223u; return (float)(vox.trng >> 8) * (1.0f / 16777216.0f); }   /* (Entscheidungen) */
 static inline float vnoise(void) { return vrand() * 2.0f - 1.0f; }
 static void vox_syllable(void);          /* (nach style_tab.h: die Rhythmen) */
 static void vox_speak_tick(void);        /* (das Flüstern spricht: nach den Titelwörtern) */
@@ -672,7 +704,7 @@ static void vox_start(int kind, float midi)
     const vxs_t *P = &VXS[snd];
     if (!vox.rng) vox.rng = 0x5EEDu;
     vox.kind = kind; vox.snd = snd; vox.f0 = mtof(midi); vox.tgt = 1.0f;
-    vox.cnt = 0; vox.syl = 0; vox.left = 0; vox.step = step_abs; vox.pat = (int)(vrand() * 64.0f); vox.env = vox.envt = 0.0f;
+    vox.cnt = 0; vox.syl = 0; vox.left = 0; vox.step = step_abs; vox.pat = (int)(vtrand() * 64.0f); vox.env = vox.envt = 0.0f;
     vox.bend = vox.btgt = 0.0f; vox.fcur = vox.f0;
     vox_vowel(snd == 1 ? V_O : V_AE, 1);
     vox_filters();
@@ -857,6 +889,7 @@ typedef struct {
     uint8_t cd[8];                       /* ihre Dauer in Takten */
     uint8_t half;                        /* Variante: Rhythmus halbiert (halb so viele Anschläge) */
     uint8_t base, ops;                   /* Variante: das Fach, aus dem sie entstand, und ihre Operatoren (Bits OP_) */
+    int8_t lo_off;                       /* eigenes Riff mit Tönen unter dem Grundton: n liegt so viele Halbtöne höher (0.8) */
 } riff_t;
 enum { R_A, R_B, R_C, R_D, R_V0, R_N = R_V0 + 8 };   /* vier Riffs, dazu bis 8 Varianten (v2) */
 static riff_t riffs[R_N];
@@ -884,7 +917,7 @@ static int vpick(const uint8_t *w, int n)
 {
     int i, t = 0;
     for (i = 0; i < n; i++) t += w[i];
-    float r = vrand() * (float)t;
+    float r = vtrand() * (float)t;
     for (i = 0; i < n; i++) { r -= (float)w[i]; if (r < 0.0f) return i; }
     return n - 1;
 }
@@ -899,7 +932,7 @@ static void vox_syllable(void)
     const int8_t *R = VOX_RHY[sn][vox.pat % 6];
     int L = R[vox.syl];
     if (L == 0) {
-        vox.pat = (int)(vrand() * 6.0f) % 6; vox.syl = 0;
+        vox.pat = (int)(vtrand() * 6.0f) % 6; vox.syl = 0;
         if (vox_layer) { vox.envt = 0.0f; vox.left = vox_layer_rest(); return; }   /* (Vocal-Ebene: bis zum nächsten Platz) */
         R = VOX_RHY[sn][vox.pat]; L = R[0];
     }
@@ -915,8 +948,8 @@ static void vox_syllable(void)
         if (c >= C_T && vox.env > 0.05f) vox.cgap = 0.012f * SR;  /* vor t und k: kurz Stille */
     }
     vox.env *= 0.4f;                                      /* (zwei Silben hintereinander: hörbar getrennt) */
-    vox.envt = sn == 2 ? 0.6f + 0.4f * vrand() : 1.0f;
-    float p = (float)VOX_PITCH[sn][(int)(vrand() * 4.0f) & 3];
+    vox.envt = sn == 2 ? 0.6f + 0.4f * vtrand() : 1.0f;
+    float p = (float)VOX_PITCH[sn][(int)(vtrand() * 4.0f) & 3];
     vox.bend = p + (float)VOX_SCOOP[sn]; vox.btgt = p; vox.bspeed = 0.03f;
     if (R[vox.syl] <= 0 && L >= 4) {                      /* die letzte lange Silbe: fällt über ihre ganze Länge */
         float ticks = (float)L / steps_per_sample() * (1.0f / 32.0f);
@@ -1002,7 +1035,7 @@ static int beat_len(int meter) { return meter == M_68 ? 6 : 4; }
 static void riff_clear(riff_t *R, int bars, int meter)
 {
     int s, k;
-    R->bars = (uint8_t)bars; R->meter = (uint8_t)meter; R->blen = METER_BLEN[meter & 3];
+    R->bars = (uint8_t)bars; R->meter = (uint8_t)meter; R->blen = METER_BLEN[meter & 3]; R->lo_off = 0;
     for (s = 0; s < EN_RIFF_STEPS; s++) {
         for (k = 0; k < 3; k++) R->n[s][k] = -1;
         R->lead[s] = -1; R->root[s] = 0; R->ring[s] = 0;
@@ -1022,11 +1055,14 @@ static void own_into(riff_t *R, const en_riff_t *o)
     else { blen = o->rsv == 12 || o->rsv == 14 ? o->rsv : 16; me = blen == 14 ? M_78 : blen == 12 ? M_34 : M_44; }   /* (älter: 12 galt als 3/4) */
     riff_clear(R, o->bars, me);
     R->kind = RK_OWN;
+    int sh = (o->rsv & 0x81) == 0x81 ? 12 * ((o->rsv >> 1) & 3) : 0;   /* seit 0.8: Riff um sh Halbtöne höher abgelegt (Exact: tiefe Töne) */
+    R->lo_off = (int8_t)-sh;
     for (s = 0; s < EN_RIFF_STEPS; s++) {
         int lo = 99;
         for (k = 0; k < 3; k++) { R->n[s][k] = o->n[s][k]; if (o->n[s][k] >= 0 && o->n[s][k] < lo) lo = o->n[s][k]; }
-        R->root[s] = (int8_t)(lo == 99 ? 0 : lo % 12);
-        R->lead[s] = o->n[s][2] >= 0 ? (int8_t)(o->n[s][2] + 12) : -1;
+        R->root[s] = (int8_t)(lo == 99 ? 0 : (lo - sh + 48) % 12);
+        R->lead[s] = o->n[s][2] >= 0 ? (int8_t)(o->n[s][2] - sh + 12) : -1;
+        while (R->lead[s] < 0 && o->n[s][2] >= 0) R->lead[s] += 12;
     }
 }
 /* wo die Oberstimme wechselt: je Taktart drei Muster (Schritte im Takt) */
@@ -1918,9 +1954,9 @@ static int vox_layer_voice(void)          /* die Stimme der Vocal-Ebene jetzt: F
 }
 static void vox_line(char *b, int n)
 {
-    #define VR(a) a[(int)(vrand() * (float)(sizeof a / sizeof a[0])) % (int)(sizeof a / sizeof a[0])]
+    #define VR(a) a[(int)(vtrand() * (float)(sizeof a / sizeof a[0])) % (int)(sizeof a / sizeof a[0])]
     const char *p[4] = {0, 0, 0, 0};
-    switch ((int)(vrand() * 6.0f)) {
+    switch ((int)(vtrand() * 6.0f)) {
     case 0: p[0] = VR(W_ADJ); p[1] = " "; p[2] = VR(W_NOUN); break;
     case 1: p[0] = VR(W_NOUN); p[1] = " of "; p[2] = VR(W_NOUN); break;
     case 2: p[0] = "Under the "; p[1] = VR(W_ADJ); p[2] = " Moon"; break;
@@ -1970,7 +2006,7 @@ static void vox_speak_start(void)
     char t[64];
     int n = 0, i = 0, nw = 0, w0[8], wl[8];
     if (vox_layer && !vox_layer_slot()) { vox.speak = 0; vox.envt = 0.0f; vox.left = vox_layer_rest(); return; }
-    if (vox_layer && (par[P_VTEXT] == 2 || (par[P_VTEXT] == 1 && vrand() < 0.65f))) vox_line(t, (int)sizeof t);
+    if (vox_layer && (par[P_VTEXT] == 2 || (par[P_VTEXT] == 1 && vtrand() < 0.65f))) vox_line(t, (int)sizeof t);
     else en_title(seed_now, par[P_STYLE], t, (int)sizeof t);
     while (t[i] && nw < 8) {
         while (t[i] == ' ') i++;
@@ -1979,13 +2015,13 @@ static void vox_speak_start(void)
         while (t[i] && t[i] != ' ') i++;
         wl[nw] = i - w0[nw]; nw++;
     }
-    float r = vox_layer ? 0.0f : vrand();                /* (die Vocal-Ebene singt immer die ganze Zeile) */
+    float r = vox_layer ? 0.0f : vtrand();                /* (die Vocal-Ebene singt immer die ganze Zeile) */
     if (r < 0.5f) { for (i = 0; i < nw; i++) { int k = vword_find(t + w0[i], wl[i]); if (k >= 0) n = vseq_add(n, k); } }
     else if (r < 0.8f && nw > 0) {                        /* das letzte Wort, manchmal zweimal */
         int k = vword_find(t + w0[nw - 1], wl[nw - 1]);
-        if (k >= 0) { n = vseq_add(n, k); if (vrand() < 0.5f) n = vseq_add(n, k); }
+        if (k >= 0) { n = vseq_add(n, k); if (vtrand() < 0.5f) n = vseq_add(n, k); }
     }
-    if (!n) { n = vseq_add(n, (int)(vrand() * VW_N) % VW_N); n = vseq_add(n, (int)(vrand() * VW_N) % VW_N); }
+    if (!n) { n = vseq_add(n, (int)(vtrand() * VW_N) % VW_N); n = vseq_add(n, (int)(vtrand() * VW_N) % VW_N); }
     vox.seq[n] = 0xFF;
     { int k = 0; while (t[k] && k < 31) { en_st.vox_text[k] = t[k]; k++; } en_st.vox_text[k] = 0; }
     if (!vox.speak) {                                     /* aus der Stille: die Formanten stehen schon auf dem ersten Laut */
@@ -2014,7 +2050,7 @@ static void vox_speak_tick(void)
         return;
     }
     uint8_t c = vox.seq[vox.si];
-    if (c == 0xFF) { vox.speak = 0; vsp_quiet(VT(20)); vox.envt = 0.0f; vox.left = vox_layer ? vox_layer_rest() : 4 + (int)(vrand() * 5.0f); return; }
+    if (c == 0xFF) { vox.speak = 0; vsp_quiet(VT(20)); vox.envt = 0.0f; vox.left = vox_layer ? vox_layer_rest() : 4 + (int)(vtrand() * 5.0f); return; }
     vox.si++;
     if (c == 0xFE) { vsp_quiet(VT(20)); vox.sleft = VT(60); return; }
     int code = c & 0x7F, st = (c & VS) != 0;
@@ -2187,7 +2223,7 @@ static int gtr_notes(int step, int which, int8_t out[3])
         out[0] = (int8_t)(lo + l + 12 * par[P_LOCT]);
         return 1;
     }
-    for (k = 0; k < 3; k++) out[k] = R->n[st][k] >= 0 ? (int8_t)(lo + R->n[st][k]) : R->n[st][k];   /* -2: klingen lassen */
+    for (k = 0; k < 3; k++) out[k] = R->n[st][k] >= 0 ? (int8_t)(lo + R->lo_off + R->n[st][k]) : R->n[st][k];   /* -2: klingen lassen */
     if ((fx_on & 1u << FX_DISSO) && out[0] >= 0) {
         if (out[1] >= 0) out[1] = (int8_t)(out[0] + 6);
         if (out[2] >= 0) out[2] = (int8_t)(out[2] + (which ? 6 : 1));
@@ -2239,7 +2275,7 @@ typedef struct {
     uint16_t at;                         /* Sample im Block */
     uint8_t kind;                        /* 0 Anschlag (weckt, art), 1 dämpfen */
     int8_t op[3];                        /* je Saite: 0 nichts, 1 nur loss, 2 anschlagen */
-    float art, loss[3], bright[3], note[3], cents[3], amp[3], keep[3], pb[3], bend[3];
+    float art, acc, loss[3], bright[3], note[3], cents[3], amp[3], keep[3], pb[3], bend[3];
     uint16_t nt[3], nc[3];               /* wo im Rauschen der Anschlag beginnt */
 } gev_t;
 static gev_t gev[2][3][NGEV] EN_POOL;
@@ -2259,6 +2295,36 @@ static gev_t *gev_new(int which, int kind)
     e->op[0] = e->op[1] = e->op[2] = 0;
     return e;
 }
+/* Akzente (0.8): Betonung je Anschlag aus der Lage im Takt und in der Phrase, ohne Zufall (die Songs bleiben gleich).
+ * Im Takt: Eins > Zählzeiten > Achtel > 16tel. Über 4 Takte ein Bogen: Ankunft auf der Eins, zwei Takte ruhiger, im vierten
+ * ein Anlauf zur nächsten Phrase (alle 8 Takte länger). In jeder zweiten Phrase spielt der dritte Takt versetzte Gruppen
+ * (3+3+2 oder 3+3+3+3+4, je Song aus dem Seed; die Eins bleibt gemeinsam). acc_depth 0 aus, 1 deutlich (je Stil: ST_ACC). */
+static float acc_depth;
+static uint8_t acc_group, acc_grpmode;     /* Muster des Songs (aus dem Seed); wie oft: ST_ACCGRP */
+#if defined(EN_HOST) || defined(PLAT_HOST)
+static float en_acc_force = -1.0f;      /* Hörproben: eine Tiefe für alle Stile */
+#endif
+static float acc_w(int s, int bar, int bl, int m, int fine, float norm)   /* norm: mittlere Betonung der Spur (bleibt gleich laut) */
+{
+    if (acc_depth <= 0.0f || bl <= 0) return 1.0f;
+    int bt = beat_len(m), ph = bar & 3;
+    float w, u = (float)s / (float)bl;
+    int sync = ph == 2 && (acc_grpmode == 2 ? (bar >> 2 & 1) : acc_grpmode == 1 ? (bar >> 2 & 3) == 1 : 0);
+    if (s == 0) w = ph == 0 && bar > 0 ? 1.08f : 1.0f;
+    else if (sync) {
+        int g = (acc_group & 1) == 0 ? (s % 8 == 0 || s % 8 == 3 || s % 8 == 6) : ((s % 3 == 0 && s <= bl - 4) || s == bl - 4);
+        w = g ? 0.97f : 0.74f;
+    }
+    else if (s % bt == 0) w = s == bl / 2 && m != M_34 ? 0.93f : 0.88f;
+    else w = s % 2 == 0 ? 0.79f : 0.72f;
+    if (fine) w *= 0.92f;                                   /* ein Anschlag zwischen den 16teln (32tel, Sextolen) */
+    float arc = ph == 0 ? 1.0f : ph == 3 ? ((bar & 7) == 7 ? 0.92f + 0.18f * u : 0.94f + 0.12f * u) : 0.95f;
+    float r = w * arc / norm - 1.0f;
+    float f = 1.0f + 1.6f * acc_depth * r;
+    return f < 0.4f ? 0.4f : f;
+}
+static inline float acc_jit(void) { return 1.0f - 0.5f * acc_depth; }   /* die Zufallsstreuung wird mit den Akzenten kleiner */
+static float gacc = 1.0f;               /* der Akzent für den nächsten pick_gtr (die Steuerung setzt ihn) */
 static void pick_gtr(int which, int8_t notes[3], int ring, int pick_n)
 {
     gtr_t *g = &gtr[which];
@@ -2270,6 +2336,7 @@ static void pick_gtr(int which, int8_t notes[3], int ring, int pick_n)
     gev_t *e = gev_new(which, 0);
     if (!e) return;
     e->art = ring ? 0.3f : 0.38f + 0.1f * frand();
+    e->acc = gacc;
     for (k = 0; k < g->nstr; k++) {
         if (notes[k] == -2) continue;                    /* Arpeggio: die Saite klingt weiter */
         if (notes[k] < 0) { e->op[k] = 1; e->loss[k] = 0.97f; g->cur[k] = -1; continue; }
@@ -2282,12 +2349,12 @@ static void pick_gtr(int which, int8_t notes[3], int ring, int pick_n)
         float dbl = (float)par[P_DOUBLE] * 0.01f;
         e->note[k] = (float)notes[k];
         e->cents[k] = g->cents * dbl + fnoise() * 1.5f;
-        e->amp[k] = (ring ? 1.0f : 0.75f) * (0.8f + 0.2f * frand()) * ((pick_n & 1) ? 0.9f : 1.0f);
+        { float jd = acc_jit(); e->amp[k] = (ring ? 1.0f : 0.75f) * (1.0f - 0.2f * jd + 0.2f * jd * frand()) * ((pick_n & 1) ? 0.9f : 1.0f) * (0.5f + 0.5f * gacc); }
         e->keep[k] = changed ? 0.15f : (ring ? 0.2f : 0.4f);
         e->bend[k] = (ring ? 0.009f : 0.005f) * (0.7f + 0.6f * frand());   /* (diese Reihenfolge: wie bisher, gleiche Songs) */
         e->pb[k] = 0.4f + 0.3f * frand();
         noise_init();
-        e->nt[k] = (uint16_t)(xr(&rng) & (NTAB - 1)); e->nc[k] = (uint16_t)(xr(&rng) & (NTAB - 1));
+        e->nt[k] = (uint16_t)(xrm(&rng) & (NTAB - 1)); e->nc[k] = (uint16_t)(xrm(&rng) & (NTAB - 1));
     }
 }
 static void mute_gtr(int which, float loss)
@@ -2299,7 +2366,7 @@ static void mute_gtr(int which, float loss)
 static void gev_apply(gtr_t *g, const gev_t *e)  /* (im Job) */
 {
     int k;
-    if (e->kind == 0) { g->sleep = 0; g->art = e->art; }
+    if (e->kind == 0) { g->sleep = 0; g->art = e->art; g->acc = e->acc; }   /* (der Akzent springt im Anschlag-Dip) */
     for (k = 0; k < g->nstr; k++) {
         ks_t *s = &g->str[k];
         if (e->op[k] == 1) s->loss = e->loss[k];
@@ -2362,8 +2429,9 @@ void en_drum_rows(int feel, int meter, uint16_t *k, uint16_t *sn, uint16_t *c)
 static int meter_now(void) { return cur_riff()->meter & 3; }
 static void drums_step(int s, int feel, int last_bar)
 {
-    float hv = 1.0f - (float)par[P_HUMAN] * 0.004f * frand(), cym = (float)par[P_CYM] * 0.01f;
+    float hv = 1.0f - (float)par[P_HUMAN] * 0.004f * acc_jit() * frand(), cym = (float)par[P_CYM] * 0.01f;
     int bl = blen_now, m = meter_now();
+    float aw = acc_w(s & ~1, bar_i, bl, m, 0, 0.85f);    /* Akzent (ein 16tel erbt den des Achtels davor) */
     const drow_t *d = &DROWS[m][(unsigned)feel % FE_N];
     int kk = d->k >> s & 1u, ss = d->s >> s & 1u, cc = d->c >> s & 1u;
     int rid = feel == FE_BLAST || feel == FE_DOUBLE || feel == FE_HALF || feel == FE_SKANK, hush = 0;
@@ -2400,9 +2468,9 @@ static void drums_step(int s, int feel, int last_bar)
     }
     int fill = (fx_on & 1u << FX_FILL) && s >= bl / 2;   /* der Fill-Effekt (die Fills im Song: die Übergänge) */
     if (d->ghost && s == d->ghost && frand() < (feel == FE_HALF ? 0.5f : 0.4f) && !hush) kk = 1;
-    if (kk) kick_trig((feel == FE_DOUBLE && (s & 1) ? 0.8f : feel == FE_BLAST ? 0.95f : 0.95f) * hv);
-    if (ss) snare_trig((feel == FE_BLAST ? 0.72f : feel == FE_HALF ? 1.0f : feel == FE_SKANK ? 0.85f : 0.9f) * hv);
-    if (cc) { if (rid) ride.env = (feel == FE_SKANK ? 0.7f : 0.6f) * hv * cym * 1.6f; else hat.env = 0.55f * hv; }
+    if (kk) kick_trig((feel == FE_DOUBLE && (s & 1) ? 0.8f : feel == FE_BLAST ? 0.95f : 0.95f) * hv * aw);
+    if (ss) snare_trig((feel == FE_BLAST ? 0.72f : feel == FE_HALF ? 1.0f : feel == FE_SKANK ? 0.85f : 0.9f) * hv * aw);
+    if (cc) { if (rid) ride.env = (feel == FE_SKANK ? 0.7f : 0.6f) * hv * cym * 1.6f * aw; else hat.env = 0.55f * hv * aw; }
     if (feel == FE_SKANK && ss) hat.env = 0.5f * hv;
     if (feel == FE_BLAST && (fx_on & 1u << FX_RAGE) && (s & 1)) kick_trig(0.85f * hv);
     if (fx_on & 1u << FX_TOMS) {                    /* Tom-Ritual: euklidisch 5 auf 16, Kick auf den Vierteln */
@@ -2414,15 +2482,50 @@ static void drums_step(int s, int feel, int last_bar)
     if ((fx_on & 1u << FX_CYMWALL) && s % 2 == 0) crash.env = 1.0f;
 }
 
+/* Titelsperre (0.8): ein neuer Song (Seed gewürfelt) bekommt keinen der letzten TL_N Titel. Ein gegebener Seed (Favorit, Album)
+ * bleibt unberührt: Seed, Stil, Titel und Whisper-Zeilen gehören fest zusammen. */
+static void fx_set(int i, int on);
+static int auto_fx_pend = -1;                             /* eine Stimme wartet auf ihren Teil und die Eins */
+#define TL_N 12
+static uint32_t tl_hash[TL_N]; static uint8_t tl_i;
+static uint32_t title_hash(uint32_t seed, int st)
+{
+    char t[40]; int i; uint32_t h = 2166136261u;
+    en_title(seed, st, t, (int)sizeof t);
+    for (i = 0; t[i]; i++) h = (h ^ (uint8_t)t[i]) * 16777619u;
+    return h | 1u;
+}
+static uint32_t new_seed_pick(void)
+{
+    int tries, k, st = par[P_STYLE] % EN_NSTYLES;
+    uint32_t sd = xr(&rng_a) | 1u;
+    for (tries = 0; tries < 16; tries++) {
+        uint32_t h = title_hash(sd, st);
+        for (k = 0; k < TL_N && tl_hash[k] != h; k++) ;
+        if (k == TL_N) break;
+        sd = xr(&rng_a) | 1u;
+    }
+    return sd;
+}
 static void song_start(uint32_t seed)
 {
     stop_q = 0;
-    seed_now = seed ? seed : (xr(&rng) | 1u);
+    seed_now = seed ? seed : new_seed_pick();
+    rng = (seed_now * 0x9E3779B1u) ^ 0x85EBCA6Bu; if (!rng) rng = 0x9E3779B9u;   /* gleicher Seed: gleiche Anschläge, Auto-FX, Reise */
+    vox.trng = seed_now * 1664525u + 0x5EEDu;     /* und dieselben Whisper-Zeilen (bis 0.7: abhängig vom Song davor) */
+    if (auto_fx_i >= 0) { fx_set(auto_fx_i, 0); auto_fx_i = -1; }   /* nichts vom Song davor läuft weiter (Stimme, Auto-FX) */
+    if (fx_on & 1u << FX_WHISPER) fx_set(FX_WHISPER, 0);
+    if (fx_on & 1u << FX_GROWL) fx_set(FX_GROWL, 0);
+    vox.speak = 0; vox.left = 0; auto_fx_pend = -1; auto_fx_next = 4.0f;
+    en_st.vox_text[0] = 0;                        /* die Zeile des Songs davor verschwindet (bis 0.8 stand sie bis zur ersten neuen) */
+    if (!nheld) en_st.keys_own = 0;               /* keine Taste gehalten: der neue Song gehört gleich dem Generator */
+    acc_group = (uint8_t)((seed_now * 2654435761u >> 24) % 3u);   /* Akzent-Gruppen des Songs (ohne Zufall: gleiche Songs) */
     v2_lazy = 1; compose(seed_now); v2_lazy = 0;
     part_i = 0; bar_i = 0; step_i = 0; step_abs = -1; step_phase = 0.0f; part_start = 0;
     blen_now = riff_blen(cur_riff());
     song_no++;
     en_st.seed = seed_now; en_st.song_no = song_no;
+    tl_hash[tl_i] = title_hash(seed_now, par[P_STYLE] % EN_NSTYLES); tl_i = (uint8_t)((tl_i + 1) % TL_N);   /* (auch Favoriten zählen als gehört) */
     int i;
     en_st.nparts = (uint8_t)nparts;
     for (i = 0; i < nparts; i++) {
@@ -2469,10 +2572,9 @@ static void song_end(void)
     step_abs = 0;                                          /* (wir sind schon auf der Eins des neuen Songs) */
 }
 
-static void fx_set(int i, int on);
 static const uint8_t FX_AUTO[] = {FX_FEEDBACK, FX_SLIDE, FX_FILL, FX_CYMWALL, FX_BELL, FX_REVERSE,   /* (Scream: abgeschaltet) */
                                   FX_GROWL, FX_WHISPER, FX_CHOIR, FX_STORM, FX_TOMS, FX_DIVE};
-static int auto_fx_pend = -1;                             /* eine Stimme wartet auf ihren Teil und die Eins */
+
 static float auto_fx_wait;
 static const vox_place_t *vox_place(int i)
 {
@@ -2724,9 +2826,10 @@ static void on_step(void)
     if (rec_state == 2) {
         int8_t o[3] = {-1, -1, -1};
         if (nheld) key_voicing(o);
-        for (i = 0; i < 3; i++) {                         /* (bis 20.12.: ein Ton unter dem Grundton galt als Pause; jetzt eine Oktave höher) */
-            int d = o[i] - lo;
-            if (o[i] < 0) d = -1; else while (d < 0) d += 12;
+        for (i = 0; i < 3; i++) {                         /* (bis 20.12.: ein Ton unter dem Grundton galt als Pause; seit 0.8 bleibt die Tonhöhe:
+                                                             während der Aufnahme 48 höher, am Ende so viele Oktaven, wie nötig) */
+            int d = o[i] - lo + 48;
+            if (o[i] < 0) d = -1; else if (d < 0) d = 0; else if (d > 127) d = 127;
             rec_buf.n[rec_step][i] = (int8_t)d;
         }
         if (++rec_step >= rec_len) {
@@ -2737,7 +2840,13 @@ static void on_step(void)
             if (!any) en_own_new = 0xFF;                       /* nichts gespielt: nichts ablegen */
             else {
             rec_buf.bars = (uint8_t)(rec_len / rec_blen);
-            rec_buf.rsv = (uint8_t)(0x80 | (rec_meter << 5) | (rec_len / rec_buf.bars));  /* Taktart und 16tel je Takt der Aufnahme */
+            int mn = 999, oc = 0;
+            for (s2 = 0; s2 < rec_len; s2++) for (k2 = 0; k2 < 3; k2++) if (rec_buf.n[s2][k2] >= 0 && rec_buf.n[s2][k2] - 48 < mn) mn = rec_buf.n[s2][k2] - 48;
+            while (mn + 12 * oc < 0 && oc < 3) oc++;     /* so viele Oktaven höher ablegen, dass kein Ton unter 0 liegt */
+            for (s2 = 0; s2 < rec_len; s2++) for (k2 = 0; k2 < 3; k2++) if (rec_buf.n[s2][k2] >= 0) {
+                int d = rec_buf.n[s2][k2] - 48 + 12 * oc; rec_buf.n[s2][k2] = (int8_t)(d < 0 ? 0 : d); }
+            /* rsv: 0x80 neu, Bits 5-6 Taktart; seit 0.8 Bit 0 gesetzt und Bits 1-2 die Oktaven (bis 0.7: Bits 0-4 die 16tel je Takt) */
+            rec_buf.rsv = (uint8_t)(0x81 | (rec_meter << 5) | (oc << 1));
             if (rec_buf.bars == 2) { int s, k; for (s = rec_len; s < 2 * rec_len && s < EN_RIFF_STEPS; s++) for (k = 0; k < 3; k++) rec_buf.n[s][k] = rec_buf.n[s - rec_len][k]; }
             en_own[empty] = rec_buf;
             en_own_new = (uint8_t)(empty + 1);
@@ -2783,7 +2892,7 @@ static void on_step(void)
             int cn[4] = {nt[0] - 12, nt[0] - 5, nt[0], nt[1]};
             for (k = 0; k < 4; k++) choir.f[k] = mtof((float)cn[k]);
             vox_root = 48 + r;
-            if (bar_i % 2 == 0 && vrand() < 0.5f) choir_vowel((int)(vrand() * 3.0f));   /* der Chor wechselt den Vokal, langsam */
+            if (bar_i % 2 == 0 && vtrand() < 0.5f) choir_vowel((int)(vtrand() * 3.0f));   /* der Chor wechselt den Vokal, langsam */
         }
         wind.tgt = playing ? ((float)par[P_WIND] * 0.01f) * (p->type == PT_INTRO || p->type == PT_OUTRO || lv == 0 ? 1.0f : 0.3f)
                              + ((fx_on & 1u << FX_STORM) ? 1.2f : 0.0f) : 0.0f;
@@ -2838,6 +2947,7 @@ static void guitars_pick(void)
     for (k = 0; k < 3; k++) {
         gtr_t *g = &gtr[k];
         int8_t notes[3];
+        gacc = 1.0f;
         float jit = g->off + (float)par[P_DOUBLE] * 0.01f * g->jit;     /* Samples */
         float ppos = (pos16 - jit * sps) * rate;          /* Anschlagindex mit Versatz, ab dem Teilbeginn */
         if (g->pick_base != part_start) {                 /* ein neuer Teil: der letzte Index im neuen Maß */
@@ -2889,7 +2999,11 @@ static void guitars_pick(void)
             pick_gtr(2, notes, ring && riff_ix(step) % riff_blen(cur_riff()) != 0 ? 0 : ring, pi);
             continue;
         }
-        if (keys) { key_voicing(notes); pick_gtr(k, notes, 0, pi); continue; }
+        if (keys) {                                       /* Tremolo von Hand: dieselbe Betonung wie der Generator (0.8) */
+            const riff_t *Rk = cur_riff(); int blk = riff_blen(Rk); float q = (float)pi / rate;
+            gacc = acc_w(riff_ix(step) % blk, bar_i, blk, Rk->meter & 3, q - fm_floorf(q) > 0.01f, 0.80f);
+            key_voicing(notes); pick_gtr(k, notes, 0, pi); gacc = 1.0f; continue;
+        }
         if (en_st.keys_own) continue;                     /* nach dem Loslassen: Ruhe bis zur nächsten Eins */
         const part_t *p = cur_part();
         {                                                 /* das Intro baut sich auf; Übergänge Stopp und Feedback */
@@ -2908,6 +3022,7 @@ static void guitars_pick(void)
             continue;
         }
         gtr_notes(step, k, notes);
+        { float q = (float)pi / rate; gacc = acc_w(rs % bl, bar_i, bl, R->meter & 3, q - fm_floorf(q) > 0.01f, 0.80f); }
         if (R->kind == RK_ARP) {                          /* Arpeggio: je Ton ein Anschlag, die anderen klingen weiter */
             if (R->ring[rs] && step != arp_last[k]) { arp_last[k] = step; pick_gtr(k, notes, 1, pi); }
             continue;
@@ -2916,9 +3031,11 @@ static void guitars_pick(void)
             if (R->ring[rs] || R->kind != RK_OPEN) {
                 if (rs % bl == 0 || R->ring[rs]) pick_gtr(k, notes, 1, pi);
             }
+            gacc = 1.0f;
             continue;
         }
         pick_gtr(k, notes, 0, pi);
+        gacc = 1.0f;
     }
 }
 
@@ -2928,9 +3045,19 @@ void en_init(void)
     int i, k;
     en_style_recipe(ST_RAW, (int16_t *)par);
     for (i = 0; i < P_NPARAMS; i++) par_ui[i] = par[i];
+    noise_init();                                 /* gleich hier: sonst zieht sie 4096 Zufallszahlen erst im ersten Song (0.8) */
+#if defined(EN_HOST) || defined(PLAT_HOST)
+    { const char *e;                              /* Hörvergleich im Simulator: FROST_BODY, FROST_HOLD (0..2), FROST_ACC (0..1,2) */
+      if ((e = getenv("FROST_BODY"))) en_body_force = atoi(e);
+      if ((e = getenv("FROST_HOLD"))) en_hold_force = atoi(e);
+      if ((e = getenv("FROST_ACC"))) en_acc_force = (float)atof(e);
+      if ((e = getenv("FROST_CARVE"))) body_carve = (float)atof(e);
+      if ((e = getenv("FROST_BODYDEF"))) { float *f = &body_test.th0; int k; for (k = 0; k < 10 && *e; k++) { f[k] = (float)atof(e); while (*e && *e != ',') e++; if (*e) e++; } } }
+#endif
     for (i = 0; i < 3; i++) {
         gtr_t *g = &gtr[i];
         g->nstr = i == 2 ? 1 : 3;
+        g->acc = 1.0f;
         for (k = 0; k < g->nstr; k++) {
             ks_t *s = &g->str[k];
             s->buf = ksbuf[i * 3 + k];
@@ -3045,9 +3172,22 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     float dt = (float)n / SR;
     int k;
     /* Klangfarbe der Gitarren bei Änderung */
-    if (tone_char != par[P_CHAR] || tone_gain != par[P_GAIN]) {
-        tone_char = par[P_CHAR]; tone_gain = par[P_GAIN];
-        for (k = 0; k < 3; k++) gtr_tone(&gtr[k], tone_char, tone_gain, k == 2);
+    int sty = par[P_STYLE] % EN_NSTYLES;
+    int held = ring_now || cur_riff()->kind == RK_ARP || cur_part()->type == PT_OUTRO;   /* gehaltene Akkorde: eigene Stufe */
+    int body = held ? ST_BODY_HOLD[sty] : ST_BODY[sty];
+    acc_depth = (float)ST_ACC[sty] * 0.01f; acc_grpmode = ST_ACCGRP[sty];
+#if defined(EN_HOST) || defined(PLAT_HOST)
+    if (en_body_force >= 0) body = en_body_force;
+    if (en_hold_force >= 0 && held) body = en_hold_force;
+    if (en_acc_force >= 0.0f) acc_depth = en_acc_force;
+#endif
+    static float chw;                                     /* der Mönchschor (Effekt) bekommt denselben Platz wie ATMO 100, gleitend */
+    chw += (((fx_on & 1u << FX_CHOIR) ? 1.0f : 0.0f) - chw) * 0.05f;
+    int atmo_eff = par[P_ATMO] + (int)((float)(100 - par[P_ATMO]) * (float)(int)(chw * 10.0f + 0.5f) * 0.1f);
+    if (tone_char != par[P_CHAR] || tone_gain != par[P_GAIN] || tone_body != body || tone_atmo != atmo_eff) {
+        tone_char = par[P_CHAR]; tone_gain = par[P_GAIN]; tone_body = body; tone_atmo = atmo_eff;
+        { int16_t rc[P_NPARAMS]; en_style_recipe(sty, rc); tone_atmo_def = rc[P_ATMO] < 100 ? rc[P_ATMO] : 99; }
+        for (k = 0; k < 3; k++) gtr_tone(&gtr[k], tone_char, tone_gain, k == 2, tone_body, tone_atmo);
     }
     rev_fb = 0.78f + 0.17f * (float)par[P_SIZE] * 0.01f;
     float rev_norm = (1.0f - rev_fb) * 6.0f * 0.28f;
@@ -3130,7 +3270,7 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
             slide_d += 0.012f;
             if (slide_d > 500.0f) slide_d = 500.0f;
             int rd = (slide_w - (int)slide_d + 512) & 511;
-            float v = fnoise() * 0.5f * slide_env + slide_buf[rd] * 0.85f;
+            float v = anoise() * 0.5f * slide_env + slide_buf[rd] * 0.85f;
             slide_buf[slide_w] = v; slide_w = (slide_w + 1) & 511;
             sl = v * 4.0f;
             slide_env *= 0.99998f;

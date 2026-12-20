@@ -109,6 +109,7 @@ static struct {
     uint32_t msg_until;
     uint32_t keys, btn;
     uint32_t edit_t, save_t, fx_t;           /* wann gedrückt (0: nicht oder schon gehandelt) */
+    uint32_t rec_ask;                        /* alle 8 Plätze belegt: REC fragt nach (0.8); ein zweites REC in 5 s nimmt auf */
     uint32_t page_t; int page_btn, page_from; /* eine Seitentaste: wann gedrückt, welche, die Seite davor (halten: zurück) */
     int fx_used;
     uint32_t key_t[NKEYS];                   /* FX: wann die Taste kam */
@@ -839,14 +840,14 @@ static void draw_page(void)
         }
         cv_text(6, 80, &FONT_XS, EN_FEEL_NAME[en_st.feel % FE_N], C_GRAY);
         if (ui.view == V_PLAY && proj.par[P_KEYS] == KEYS_ARR) {   /* die weißen Tasten und ihre Teile */
-            static const char *const WN[10] = {"F", "G", "A", "B", "C", "D", "E", "F", "G", "A"};
+            static const char *const WN[10] = {"F3", "G3", "A3", "B3", "C4", "D4", "E4", "F4", "G4", "A4"};   /* mit Oktave (bis 0.8: F und F) */
             int a;
             cv_rect(0, 22, 240, 74, C_BLACK);
             for (a = 0; a < 10; a++) {
                 int xx = 6 + (a / 5) * 118, yy = 24 + (a % 5) * 14;
                 int nxt = a < 7 && en_st.part_next == a;
                 cv_text(xx, yy, &FONT_XS, WN[a], C_WHITE);
-                cv_text(xx + 14, yy, &FONT_XS, ARR_NAME[a], nxt ? C_WHITE : C_HI);
+                cv_text(xx + 22, yy, &FONT_XS, ARR_NAME[a], nxt ? C_WHITE : C_HI);
             }
         }
         if (ui.view == V_PLAY && proj.par[P_KEYS] == KEYS_SCALE) {   /* die 12 Töne ab dem Grundton, an oder aus */
@@ -1174,6 +1175,7 @@ static void input(void)
             view_set(k == B_HOME ? V_SONG : pic_back()); ui.btn = btn; return;
         }
         if (ui.view == V_PIC && down) view_set(pic_back());   /* PLAY, REC: wirken gleich */
+        if (down && ui.rec_ask && k != B_REC && now - ui.rec_ask < 5000u) { ui.rec_ask = 0; ui_say("RECORDER", "CANCELLED"); }   /* eine andere Taste: nichts ersetzt */
         if (down) {
             ui.page_from = ui.view;
             switch (k) {
@@ -1187,9 +1189,15 @@ static void input(void)
                 if (en_st.rec || en_st.rec_armed) { en_rec(0); ui_say("RECORDER", "OFF"); }
                 else {
                     int tg = en_rec_target();
-                    en_rec(1);
-                    if (en_own[tg].bars) { char t[16] = "REPLACES RIFF "; t[14] = (char)('1' + tg); t[15] = 0; ui_say("REC: ALL 8 USED", t); }
-                    else ui_say("REC", proj.par[P_RECLEN] ? "4 BARS FROM THE ONE" : "2 BARS FROM THE ONE");
+                    if (en_own[tg].bars && !(ui.rec_ask && now - ui.rec_ask < 5000u)) {   /* belegt: erst fragen (bis 0.8 sofort ersetzt) */
+                        char t[16] = "REPLACE RIFF ?"; t[13] = (char)('1' + tg); t[14] = '?'; t[15] = 0;
+                        ui.rec_ask = now; ui_say(t, "REC AGAIN = YES");
+                    } else {
+                        int rep = en_own[tg].bars != 0;
+                        ui.rec_ask = 0; en_rec(1);
+                        if (rep) { char t[16] = "REPLACES RIFF "; t[14] = (char)('1' + tg); t[15] = 0; ui_say("REC", t); }
+                        else ui_say("REC", proj.par[P_RECLEN] ? "4 BARS FROM THE ONE" : "2 BARS FROM THE ONE");
+                    }
                 }
                 break;
             case B_EDIT: ui.edit_t = now; break;

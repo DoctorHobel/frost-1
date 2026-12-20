@@ -1,79 +1,79 @@
 {
  "Raw": {
-  "kern1": 1453.4,
-  "kern2": 1027.5
+  "kern1": 1498.2,
+  "kern2": 1026.5
  },
  "Atmo": {
-  "kern1": 1382.4,
-  "kern2": 971.0
+  "kern1": 1413.7,
+  "kern2": 970.7
  },
  "DSBM": {
-  "kern1": 1297.0,
-  "kern2": 983.1
+  "kern1": 1347.2,
+  "kern2": 983.3
  },
  "Symph": {
-  "kern1": 1589.5,
-  "kern2": 1020.6
+  "kern1": 1621.6,
+  "kern2": 1021.1
  },
  "Gaze": {
-  "kern1": 1136.9,
-  "kern2": 952.2
+  "kern1": 1180.1,
+  "kern2": 955.6
  },
  "Dissonant": {
-  "kern1": 1217.3,
-  "kern2": 1003.9
+  "kern1": 1260.7,
+  "kern2": 1003.3
  },
  "Nachtwache": {
-  "kern1": 1098.0,
-  "kern2": 816.2
+  "kern1": 1123.1,
+  "kern2": 819.1
  },
  "Raw + Growl": {
-  "kern1": 1625.5,
-  "kern2": 1027.5
+  "kern1": 1748.8,
+  "kern2": 1026.5
  },
  "Raw + Whisper": {
-  "kern1": 1624.3,
-  "kern2": 1027.3
+  "kern1": 1738.5,
+  "kern2": 1026.5
  },
  "Raw + Monk choir": {
-  "kern1": 1622.5,
-  "kern2": 1027.5
+  "kern1": 1651.8,
+  "kern2": 1026.5
  },
  "Raw + Choir + Growl": {
-  "kern1": 1794.6,
-  "kern2": 1027.5
+  "kern1": 1902.5,
+  "kern2": 1026.5
  },
  "Atmo + Choir + Whisper": {
-  "kern1": 1619.1,
-  "kern2": 971.0
- },
- "Songstart Raw": {
-  "start": 26213
- },
- "Songstart Atmo": {
-  "start": 16616
- },
- "Songstart DSBM": {
-  "start": 16267
- },
- "Songstart Symph": {
-  "start": 23294
- },
- "Songstart Gaze": {
-  "start": 16730
- },
- "Songstart Dissonant": {
-  "start": 21182
- },
- "Songstart Nachtwache": {
-  "start": 22123
+  "kern1": 1714.5,
+  "kern2": 970.7
  },
  "Raw + Vocals": {
-  "kern1": 1623.0,
-  "kern2": 1028.0
+  "kern1": 1631.4,
+  "kern2": 1026.5
  },
  "Atmo + Vocals": {
-  "kern1": 1498.0,
-  "kern2": 971.0
+  "kern1": 1505.3,
+  "kern2": 970.7
+ },
+ "Songstart Raw": {
+  "start": 26846
+ },
+ "Songstart Atmo": {
+  "start": 17284
+ },
+ "Songstart DSBM": {
+  "start": 16926
+ },
+ "Songstart Symph": {
+  "start": 23922
+ },
+ "Songstart Gaze": {
+  "start": 17401
+ },
+ "Songstart Dissonant": {
+  "start": 21798
+ },
+ "Songstart Nachtwache": {
+  "start": 22785
  }
 }

@@ -525,6 +525,69 @@ static void rec_tests(void)                     /* Rekorder (20.12.): Taktart mi
     check(en_rec_target() == 5, "Rekorder: alle belegt, Ziel ist der naechste zum Ueberschreiben");
     memcpy(en_own, keep, sizeof keep); own_rr = 0;
 }
+/* ------------------------------------------------------------ 0.8: Exact, Reproduzierbarkeit, Titelsperre */
+static uint32_t log_hash;                       /* Zeilen der Vocal-Ebene und Effekt-Wechsel, als Prüfsumme */
+static void play_log(int st, uint32_t seed, float acc, uint32_t pre_seed, float secs)
+{
+    int16_t q[P_NPARAMS]; int32_t buf[512]; int i; long nf; char last[32] = ""; uint32_t fx = 0;
+    en_init(); en_acc_force = acc; en_style_recipe(st, q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
+    en_set(P_FXAUTO, 20); en_set(P_JOURNEY, 1); en_out(1);
+    fx_on = 0; en_fx_off();                     /* (die Tests davor setzen Effekte direkt; von Hand eingerastete Effekte gelten als Einstellung) */
+    if (pre_seed) { en_new_song(pre_seed); en_play(1); for (nf = 0; nf < 44100L * 60; nf += 256) en_render(buf, 256, 4096); }
+    en_new_song(seed); en_play(1); log_hash = 2166136261u;
+    for (nf = 0; nf < (long)(44100.0f * secs); nf += 256) {
+        en_render(buf, 256, 4096);
+        if (strcmp(last, (const char *)en_st.vox_text)) { strcpy(last, (const char *)en_st.vox_text); for (i = 0; last[i]; i++) log_hash = (log_hash ^ (uint8_t)last[i]) * 16777619u; }
+        if (en_st.fx_on != fx) { fx = en_st.fx_on; log_hash = (log_hash ^ fx) * 16777619u; }
+    }
+    en_acc_force = -1.0f;
+}
+static void v08_tests(void)
+{
+    int16_t q[P_NPARAMS]; int32_t buf[512]; int i, k; char t[120];
+    /* Exact: F3 gehalten, Aufnahme, Wiedergabe in derselben Tonhöhe (bis 0.8: eine Oktave höher); Pause bleibt Pause */
+    static const int ST[3] = {ST_DSBM, ST_GAZE, ST_NIGHT};
+    for (k = 0; k < 3; k++) {
+        en_init(); en_style_recipe(ST[k], q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
+        en_set(P_FXAUTO, 0); en_set(P_VMODE, 0); en_set(P_KEYS, KEYS_HOLD); en_set(P_VOICING, VO_EXACT); en_set(P_RECLEN, 0);
+        memset(en_own, 0, sizeof en_own); en_own_new = 0;
+        en_new_song(666); en_play(1);
+        for (i = 0; i < 44100 * 3 / 256; i++) en_render(buf, 256, 4096);
+        en_key(53, 1); en_rec(1);
+        int8_t live[3] = {-1, -1, -1}; int got = 0, rel = 0; long nf = 0;
+        while (nf < 44100L * 20 && !en_own_new) {
+            en_render(buf, 256, 4096); nf += 256;
+            if (rec_state == 2 && !got) { key_voicing(live); got = 1; }
+            if (rec_state == 2 && !rel && rec_step >= rec_len / 2 + 2) { en_key(53, 0); rel = 1; }
+        }
+        static riff_t R; int ok = en_own_new > 0 && en_own_new != 0xFF, rests = 0, lo = low_root();
+        if (ok) {
+            own_into(&R, &en_own[en_own_new - 1]);
+            for (i = 0; i < 3; i++) if ((live[i] >= 0) != (R.n[0][i] >= 0) || (live[i] >= 0 && live[i] != lo + R.lo_off + R.n[0][i])) ok = 0;
+            for (i = rec_len / 2 + 4; i < rec_len; i++) if (R.n[i][0] < 0) rests++;
+        }
+        snprintf(t, sizeof t, "Exact (%s, Seed 666, F3): gespielter Ton %d, Wiedergabe %d, Pausen im 2. Takt %d", EN_STYLE_NAME[ST[k]], live[0],
+                 ok ? lo + R.lo_off + R.n[0][0] : -99, rests);
+        check(ok && rests > 0, t);
+        memset(en_own, 0, sizeof en_own); en_own_new = 0;
+    }
+    /* Whisper-Zeilen und Auto-FX: gleich über alle Akzentstufen (bis 0.8 verschob jeder leisere Anschlag die Zufallsfolge) */
+    uint32_t h[3]; float A[3] = {0.0f, 0.6f, 1.2f};
+    for (k = 0; k < 3; k++) { play_log(ST_ATMO, 7335, A[k], 0, 120.0f); h[k] = log_hash; }
+    check(h[0] == h[1] && h[1] == h[2], "Atmospheric 7335: Whisper-Zeilen und Auto-FX gleich bei Akzenten 0, 0,6 und 1,2 (120 s)");
+    /* Favorit: frisch nach dem Start wie nach einem anderen Song */
+    play_log(ST_ATMO, 7335, -1.0f, 0, 90.0f); h[0] = log_hash;
+    play_log(ST_ATMO, 7335, -1.0f, 4242, 90.0f); h[1] = log_hash;
+    check(h[0] == h[1], "Favorit 7335: dieselben Whisper-Zeilen und Auto-FX, auch nach einem anderen Song");
+    /* Titelsperre: neue Songs ohne Titel aus den letzten 12; ein Seed behält seinen Titel */
+    en_init(); en_style_recipe(ST_RAW, q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
+    char tt[40][40]; int rep = 0, j;
+    for (i = 0; i < 40; i++) { en_new_song(0); en_render(buf, 256, 4096); en_title(en_st.seed, ST_RAW, tt[i], 40);
+        for (j = i > 12 ? i - 12 : 0; j < i; j++) if (!strcmp(tt[i], tt[j])) rep++; }
+    snprintf(t, sizeof t, "Titelsperre: 40 neue Raw-Songs, Wiederholungen unter den letzten 12: %d", rep); check(rep == 0, t);
+    en_title(5984, ST_DSBM, tt[0], 40);
+    snprintf(t, sizeof t, "Titelsperre: Seed 5984 heisst in DSBM weiter \"%s\" (Crypt of Moon)", tt[0]); check(!strcmp(tt[0], "Crypt of Moon"), t);
+}
 int main(void)
 {
     float p1 = pitch_of(1.0f), p2 = pitch_of(2.6f);
@@ -551,5 +614,6 @@ int main(void)
     stop_tests();
     vox_tests();
     rec_tests();
+    v08_tests();
     return fails ? 1 : 0;
 }
