@@ -15,8 +15,8 @@
 ## Get the firmware
 
 - **Install page:** https://doctorhobel.github.io/frost-1/install/ (Chrome or Edge, FM-1 over USB).
-- **Manual:** [English](docs/FROST-1-Manual-EN.pdf) · [Deutsch](docs/FROST-1-Handbuch-DE.pdf)
-- **Pre-releases:** *Releases* tab, e.g. `v0.6-beta`.
+- **Manual:** [English](docs/FROST-1-Manual-EN.pdf)
+- **Pre-releases:** *Releases* tab, e.g. `v0.9.2-beta`.
 - **Test builds:** *Actions* tab → workflow *FROST-1 BETA* → latest successful run → artifact *packages*, containing `FROST-1-BETA.fwsc`.
 
 ## Saved projects

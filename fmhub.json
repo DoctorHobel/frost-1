@@ -1,5 +1,5 @@
 {
-  "what": "Autoplay black metal generator. Riffs, drums, bass and atmosphere play by themselves, song after song, in seven styles from raw to dungeon synth. Steer style, intensity, tempo and lo-fi, hold keys for tremolo riffs, record your own riffs and play 25 performance effects.",
+  "what": "Autoplay black metal generator. Riffs, drums, bass and atmosphere play by themselves, song after song, in seven styles from raw to dungeon synth. Steer style, intensity, tempo and lo-fi, hold keys for tremolo riffs and play 19 performance effects.",
   "displayname": "FROST-1",
   "author": "DoctorHobel",
   "kinds": [
@@ -9,6 +9,5 @@
   "image": "docs/img/hub-card.png",
   "color": "#8FA9C4",
   "sounds": "none",
-  "cheat": "https://github.com/DoctorHobel/frost-1/blob/main/docs/FROST-1-Manual-EN.pdf",
-  "verify": "hub-1c36ea54"
+  "cheat": "https://github.com/DoctorHobel/frost-1/blob/main/docs/FROST-1-Manual-EN.pdf"
 }
