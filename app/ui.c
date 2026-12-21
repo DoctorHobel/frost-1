@@ -909,6 +909,37 @@ static void draw_page(void)
         }
         break;
     }
+    case V_MIX: case V_MIX2: {                         /* acht Fader mit Pegelanzeige; die Regler steuern die helle Hälfte */
+        static const char *const CH[8] = {"DRUM", "BASS", "GTR 1", "GTR 2", "LEAD", "VOX", "ATMO", "FX"};
+        static const int8_t CP[8] = {P_DLVL, P_BLVL, P_GLVL, P_GLVL2, P_LLVL, P_VOX, P_ATMO, P_FXLVL};
+        int half = ui.view == V_MIX2 ? 4 : 0;
+        const char *m = half ? "SEL: ROOM" : "SEL: 5-8";
+        cv_text(234 - text_w(&FONT_XS, m), 5, &FONT_XS, m, C_GRAY);
+        for (i = 0; i < 8; i++) {
+            int x = 4 + i * 29 + (i >= 4 ? 4 : 0), act = (i >= 4) == (half != 0), v = proj.par[CP[i]];
+            int h = v * 42 / 100, mh = (int)en_st.mix_lvl[i] * 42 / 255;
+            cv_text(x + (26 - text_w(&FONT_T, CH[i])) / 2, 22, &FONT_T, CH[i], act ? C_WHITE : C_DIM);
+            cv_rect(x + 6, 36, 10, 42, C_LINE);
+            cv_rect(x + 6, 78 - h, 10, h, act ? C_HI : C_DIM);
+            cv_rect(x + 18, 78 - mh, 3, mh, act ? C_WHITE : C_GRAY);
+            { char n[6]; t_int(n, v); cv_text(x + (26 - text_w(&FONT_T, n)) / 2, 81, &FONT_T, n, act ? C_HI : C_DIM); }
+        }
+        cv_rect(half ? 124 : 4, 32, 114, 1, C_HI);
+        break;
+    }
+    case V_VOX: {                                      /* die Werte, dazu die Zeile, die gerade gesungen wird */
+        int k;
+        for (k = 0; k < 4; k++) {
+            int p = PAGE_PAR[ui.view][k];
+            int off = knob_hint(p) != 0;                    /* (wie unten an den Reglern; bis 0.8 auch Growl: Silben, kein Tempo, kein Text) */
+            par_text(p, proj.par[p], t);
+            cv_text(6, 26 + k * 13, &FONT_XS, par_name(p), off && p != P_VMODE ? C_DIM : C_GRAY);
+            cv_text(90, 26 + k * 13, &FONT_XS, t, off && p != P_VMODE ? C_DIM : C_HI);
+        }
+        cv_text(6, 80, &FONT_XS, proj.par[P_VMODE] && en_st.vox_on && en_st.vox_text[0] ? (const char *)en_st.vox_text : "-",
+                en_st.vox_on ? C_WHITE : C_DIM);
+        break;
+    }
     case V_BASS: {                                     /* die Hüllkurve des Basses */
         int x, dec = proj.par[P_BDEC], bite = proj.par[P_BENV];
         float k = 1.0f;

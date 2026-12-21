@@ -639,6 +639,42 @@ shots = ["wait 3000", "shot song.png", "tap HOME", "shot album.png", "tap HOME",
          "shot setup2.png", "tap GLO", "shot guide.png", "tap FX", "shot fx.png", "tap FX", "shot vocals.png", "tap FX", "press HOME", "turn SELECT 3", "release HOME",
          "shot tempo.png", "turn ALGO 1", "shot prog.png", "wait 2000"]
 d, log = run("screens", shots)
+# Seiteninhalt (0.9.1: beim Entfernen des Rekorders fielen Mixer- und Vocals-Anzeige mit weg): die acht Fader des Mixers
+# und die Zeile der Vocals-Seite müssen gezeichnet sein
+def png_rgb(path):
+    import zlib, struct
+    b = open(path, "rb").read(); i = 8; w = h = 0; ct = 2; dat = b""
+    while i < len(b):
+        n, t = struct.unpack(">I4s", b[i:i + 8]); c = b[i + 8:i + 8 + n]; i += 12 + n
+        if t == b"IHDR": w, h, _, ct = struct.unpack(">IIBB", c[:10])
+        elif t == b"IDAT": dat += c
+    bpp = 4 if ct == 6 else 3; raw = zlib.decompress(dat); st = w * bpp; out = np.zeros((h, st), np.int32); prev = np.zeros(st, np.int32)
+    for y in range(h):
+        f = raw[y * (st + 1)]; line = np.frombuffer(raw[y * (st + 1) + 1:(y + 1) * (st + 1)], np.uint8).astype(np.int32); cur = np.zeros(st, np.int32)
+        for x in range(st):
+            a_ = cur[x - bpp] if x >= bpp else 0; b_ = prev[x]; c_ = prev[x - bpp] if x >= bpp else 0
+            if f == 0: v = 0
+            elif f == 1: v = a_
+            elif f == 2: v = b_
+            elif f == 3: v = (a_ + b_) // 2
+            else:
+                pp = a_ + b_ - c_; pa, pb, pc = abs(pp - a_), abs(pp - b_), abs(pp - c_); v = a_ if pa <= pb and pa <= pc else (b_ if pb <= pc else c_)
+            cur[x] = (line[x] + v) & 255
+        out[y] = cur; prev = cur
+    return out.reshape(h, w, bpp)[:, :, :3]
+ok = True; det = []
+try:
+    m = png_rgb(f"{d}/mixer.png"); cols = 0
+    for k in range(8):
+        x = 4 + k * 29 + (4 if k >= 4 else 0) + 11; col = m[28 + 36:28 + 78, x]
+        cols += int((col.max(axis=1) > 30).sum() > 10)
+    det.append(f"Mixer: {cols} von 8 Fadern"); ok &= cols == 8
+    v = png_rgb(f"{d}/vocals.png"); rows = (v[48:124, 4:120].max(axis=2) > 30).any(axis=1)
+    g = int(rows[0]) + int((rows[1:] & ~rows[:-1]).sum())          # Textzeilen links: vier Werte und die gesungene Zeile ("-")
+    det.append(f"Vocals: {g} Zeilen (soll 5)"); ok &= g == 5
+except Exception as e:
+    ok = False; det.append(str(e))
+finding("Bildschirme", ok, "Mixer zeigt acht Fader, Vocals die Zeile darunter", ", ".join(det))
 
 json.dump(FINDINGS, open(os.path.join(OUT, "findings.json"), "w"), ensure_ascii=False, indent=1)
 json.dump([dict(i=r[0], name=r[1], timbre=r[2], fine=r[3], level=r[4], rest=r[5], rest_fine=r[6], rest_level=r[7]) for r in fx_res],
