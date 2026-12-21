@@ -1019,53 +1019,64 @@ static void draw_page(void)
  * Raum, Stimmen; darunter groß der zuletzt gedrückte Effekt */
 static const char *const FX_NOTE[12] = {"F", "F#", "G", "G#", "A", "A#", "B", "C", "C#", "D", "D#", "E"};
 static int key_black(int k) { int pc = k % 12; return pc == 1 || pc == 3 || pc == 5 || pc == 8 || pc == 10; }
-static void key_label(int x, int y, const char *s, uint16_t c)   /* senkrecht, Buchstabe für Buchstabe */
+static int fx_state(int k, int *on, int *last, int *lat)   /* die Taste k (ab F3): Effekt oder -1 */
+{
+    int i = k < EN_FX_KEYS ? EN_FX_KEY[k] : -1;
+    *on = i >= 0 && (en_st.fx_on >> i & 1u); *last = ui.fx_last == k + 1; *lat = i >= 0 && (ui.fx_latched >> i & 1u) && *on;
+    return i;
+}
+static void fx_info(int y)                               /* Titelzeile rechts: Taste der letzten Wahl und ob gerastet */
+{
+    int lk = ui.fx_last - 1, i = lk >= 0 && lk < EN_FX_KEYS ? EN_FX_KEY[lk] : -1;
+    char t[40];
+    if (i < 0) { cv_text(234 - text_w(&FONT_XS, "tap = on/off"), y, &FONT_XS, "tap = on/off", C_GRAY); return; }
+    t[0] = 0; t_cat(t, FX_NOTE[lk % 12]); { char n[4]; t_int(n, 3 + (lk + 5) / 12); t_cat(t, n); }
+    t_cat(t, (ui.fx_latched >> i & 1u) && (en_st.fx_on >> i & 1u) ? "  latched" : "  hold or tap");
+    cv_text(234 - text_w(&FONT_XS, t), y, &FONT_XS, t, C_GRAY);
+}
+static void key_label(int x, int y, const char *s, uint16_t c)    /* senkrecht, Buchstabe für Buchstabe */
 {
     char ch[2] = {0, 0};
-    for (; *s; s++, y += 9) { ch[0] = *s; cv_text(x - text_w(&FONT_T, ch) / 2, y, &FONT_T, ch, c); }
+    for (; *s; s++, y += 12) { ch[0] = *s; cv_text(x - text_w(&FONT_XS, ch) / 2, y, &FONT_XS, ch, c); }
 }
-static void draw_fx(void)
+static void fx_body(int oy)                              /* 0.9: nur F3 .. C5 (die belegten Tasten), 12 weiße zu 20 Pixel */
 {
-    int k, wx = 0;
-    int16_t kx[NKEYS];
-    cv_begin(240, 96, C_BLACK);
-    page_count(cv_text(6, 2, &FONT_B, "EFFECTS", C_HI));
-    cv_text(234 - text_w(&FONT_XS, "tap = on/off"), 5, &FONT_XS, "tap = on/off", C_GRAY);
-    for (k = 0; k < NKEYS; k++) {                        /* weiße Tasten: 16 zu 15 Pixel */
+    enum { WH = 106, BH = 54, NK = 20 };
+    int Y0 = 20 - oy, k, wx = 0, on, last, lat;
+    int16_t kx[NK];
+    page_count(cv_text(6, 2 - oy, &FONT_B, "EFFECTS", C_HI));
+    fx_info(5 - oy);
+    for (k = 0; k < NK; k++) {
         if (key_black(k)) { kx[k] = (int16_t)wx; continue; }
-        int i = k < EN_FX_KEYS ? EN_FX_KEY[k] : -1, on = i >= 0 && (en_st.fx_on >> i & 1u), last = ui.fx_last == k + 1;
+        int i = fx_state(k, &on, &last, &lat);
         uint16_t bg = i < 0 ? RGB(40, 42, 48) : on ? C_WHITE : last ? RGB(205, 210, 220) : RGB(150, 155, 166);
         kx[k] = (int16_t)wx;
-        cv_rect(wx, 19, 14, 77, bg);
-        if (i >= 0) key_label(wx + 7, 56, EN_FX_SHORT[i], C_BLACK);
-        if (i >= 0 && (ui.fx_latched >> i & 1u) && on) cv_rect(wx + 2, 52, 10, 2, C_HI);
-        wx += 15;
+        cv_rect(wx, Y0, 19, WH, bg);
+        if (i >= 0) key_label(wx + 10, Y0 + BH + 3, EN_FX_SHORT[i], C_BLACK);
+        if (lat) cv_rect(wx + 3, Y0 + BH - 4, 13, 2, C_HI);
+        wx += 20;
     }
-    for (k = 0; k < NKEYS; k++) {                        /* schwarze Tasten darüber, auf der Grenze */
+    for (k = 1; k < 12; k++) cv_rect(k * 20 - 1, Y0, 1, WH, C_BLACK);   /* (die Fugen nach der Schrift: ein breites M ragte hinein) */
+    for (k = 0; k < NK; k++) {
         if (!key_black(k)) continue;
-        int i = k < EN_FX_KEYS ? EN_FX_KEY[k] : -1, on = i >= 0 && (en_st.fx_on >> i & 1u), last = ui.fx_last == k + 1;
-        int x = kx[k] - 5;
-        cv_rect(x, 19, 10, 38, C_BLACK);
-        cv_rect(x + 1, 19, 8, 37, i < 0 ? RGB(22, 22, 26) : on ? C_HI : last ? RGB(70, 66, 58) : RGB(48, 50, 58));
-        if (i >= 0) key_label(x + 5, 19, EN_FX_SHORT[i], on ? C_BLACK : C_WHITE);
-        if (i >= 0 && (ui.fx_latched >> i & 1u) && on) cv_rect(x + 2, 53, 6, 2, C_WHITE);
+        int i = fx_state(k, &on, &last, &lat), x = kx[k] - 7;
+        cv_rect(x, Y0, 14, BH, C_BLACK);
+        cv_rect(x + 1, Y0, 12, BH - 1, i < 0 ? RGB(22, 22, 26) : on ? C_HI : last ? RGB(70, 66, 58) : RGB(48, 50, 58));
+        if (i >= 0) key_label(x + 7, Y0 + 2, EN_FX_SHORT[i], on ? C_BLACK : C_WHITE);
+        if (lat) cv_rect(x + 3, Y0 + BH - 4, 8, 2, C_WHITE);
     }
-    cv_blit(0, 28);
-    cv_begin(240, 48, C_BLACK);
-    cv_text(6, 0, &FONT_T, "WHITE = BAND", C_WHITE);
-    cv_text(234 - text_w(&FONT_T, "BLACK = SOUND + VOICES"), 0, &FONT_T, "BLACK = SOUND + VOICES", C_HI);
     {
         int lk = ui.fx_last - 1, i = lk >= 0 && lk < EN_FX_KEYS ? EN_FX_KEY[lk] : -1;
         if (i >= 0) {
-            char t[40];
-            cv_text(6, 12, &FONT_B, EN_FX_NAME[i], en_st.fx_on >> i & 1u ? C_WHITE : C_GRAY);
-            t[0] = 0; t_cat(t, FX_NOTE[lk % 12]); { char n[4]; t_int(n, 3 + (lk + 5) / 12); t_cat(t, n); }
-            t_cat(t, key_black(lk) ? " - sound, room, voices" : " - band");
-            t_cat(t, (ui.fx_latched >> i & 1u) && (en_st.fx_on >> i & 1u) ? " - latched" : " - hold or tap");
-            cv_text(6, 36, &FONT_T, t, C_GRAY);
-        } else cv_text(6, 14, &FONT_S, "Key = effect (F3 .. C5)", C_DIM);
+            cv_text(6, Y0 + WH + 1, &FONT_B, EN_FX_NAME[i], en_st.fx_on >> i & 1u ? C_WHITE : C_GRAY);
+            cv_text(234 - text_w(&FONT_XS, key_black(lk) ? "sound" : "band"), Y0 + WH + 2, &FONT_XS, key_black(lk) ? "sound" : "band", C_DIM);
+        } else cv_text(6, Y0 + WH + 2, &FONT_XS, "White = band, black = sound + voices", C_DIM);
     }
-    cv_blit(0, 124);
+}
+static void draw_fx(void)                                /* (eine Fläche hat höchstens 96 Zeilen: zwei Teile) */
+{
+    cv_begin(240, 96, C_BLACK); fx_body(0); cv_blit(0, 28);
+    cv_begin(240, 48, C_BLACK); fx_body(96); cv_blit(0, 124);
 }
 
 static void draw_guide(void)
