@@ -5,7 +5,7 @@
  * Bildschirm 240 x 240: Kopf (28), Seite (144), Regler (68).
  * HOME Song -> Album -> Bild | ENV Gitarren 1/2 | ARP Spielen / Rekorder | LFO Bass | SEQ Drums 1/2 | SEL Raum
  * GLO Setup 1/2 -> Anleitung | FX Effekte (Tasten = Effekte) | ALGORITHM Akkordfolge | PRESETS Stil | SELECT Seite
- * (HOME halten + SELECT: Tempo) | PLAY spielt/ruht | REC Riff aufnehmen | EDIT tippen: Bann, halten: neuer Song
+ * (HOME halten + SELECT: Tempo) | PLAY spielt/ruht | REC ohne Funktion (0.9.1: Rekorder entfernt) | EDIT tippen: Bann, halten: neuer Song
  * SAVE tippen: speichern, halten: Stil zurück | OCT-/OCT+ Oktave der Tasten und der Lead */
 
 enum { V_SONG, V_ALBUM, V_PIC, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_ROOM, V_SETUP, V_SETUP2,
@@ -20,8 +20,8 @@ static const int8_t PAGE_PAR[V_N][4] = {
     {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* Bild */
     {P_GAIN, P_CHAR, P_TREM, P_DOUBLE},          /* Gitarren */
     {P_GLVL, P_GLVL2, P_LEAD, P_LLVL},           /* Gitarren 2: die Pegel wie im Mixer (0.9); die Lead-Oktave: OCT- / OCT+ */
-    {P_KEYS, P_VOICING, P_KRATE, P_OWN},         /* Spielen */
-    {P_RECLEN, P_OWN, P_CLICK, UP_NONE},         /* Rekorder (Click: 0.9) */
+    {P_KEYS, P_VOICING, P_KRATE, UP_NONE},       /* Spielen (K4 frei; bis 0.9 Own riffs) */
+    {UP_NONE, UP_NONE, UP_NONE, UP_NONE},        /* (bis 0.9 Rekorder; die Seite gibt es nicht mehr, die Nummern der Seiten bleiben) */
     {P_BLVL, P_BDEC, P_BCUT, P_BENV},            /* Bass (der Pegel wie im Mixer) */
     {P_ROOT, P_TUNING, P_MINOR, P_SCALE},        /* Tonart (LFO, zweite Seite; je Stil gemerkt) */
     {P_ACCENT, P_KTUNE, P_KDEC, P_KCLICK},       /* Drums (Akzente: 0.9) */
@@ -35,10 +35,10 @@ static const int8_t PAGE_PAR[V_N][4] = {
     {P_LLVL, P_VOX, P_ATMO, P_FXLVL},            /* Mixer 5-8 (SEL, zweimal) */
     {P_VMODE, P_VRATE, P_VDENS, P_VTEXT},        /* Vocals (FX, zweimal) */
 };
-static const char *const PAGE_NAME[V_N] = {"SONG", "ALBUM", "MOOD", "GUITARS", "GUITARS 2", "PERFORM", "RIFF RECORDER",
+static const char *const PAGE_NAME[V_N] = {"SONG", "ALBUM", "MOOD", "GUITARS", "GUITARS 2", "PERFORM", "",
     "BASS", "KEY", "DRUMS", "DRUMS 2", "ROOM", "SETUP", "SETUP 2", "GUIDE", "EFFECTS", "MIXER", "MIXER", "VOCALS"};
 /* SELECT blättert durch diese */
-static const uint8_t PAGE_ORDER[] = {V_SONG, V_ALBUM, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_MIX,
+static const uint8_t PAGE_ORDER[] = {V_SONG, V_ALBUM, V_GTR, V_GTR2, V_PLAY, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_MIX,
                                      V_MIX2, V_ROOM, V_SETUP, V_SETUP2, V_FX, V_VOX};
 
 static const char *help_of(int p);
@@ -73,8 +73,6 @@ static const char *help_of(int p)
     case P_PROG: return "ALGORITHM: chord progression of the style. Auto = each riff its own.";
     case P_VOICING: return "One finger = one chord: power, minor, open (sus2). Exact: just the keys.";
     case P_KRATE: return "Picking speed while holding.";
-    case P_OWN: return "How often the generator uses your recorded riffs.";
-    case P_RECLEN: return "REC records this many bars from the next downbeat.";
     case P_BLVL: return "Volume of the bass. Same as in the mixer.";
     case P_BDEC: return "How fast each bass note fades.";
     case P_BCUT: return "Base brightness of the bass.";
@@ -102,7 +100,6 @@ static const char *help_of(int p)
     case P_POOL: return "What Auto-FX picks from. All, Band (white keys, never a voice) or Sound (black keys).";
     case P_ACCENT: return "Accents of kick, snare, cymbals and rhythm guitars over the bar and the phrase.";
     case P_OUTLVL: return "Output after the limiter. Lower = more range on the volume knob, same sound.";
-    case P_CLICK: return "Metronome while recording a riff (and waiting for the one). The one is louder.";
     case P_VOX: return "Mixer: volume of the vocals (whisper).";
     case P_FXREV: return "Reverb on effects and voices.";
     case UP_PIC: return "The mood screen appears when nothing is touched.";
@@ -120,7 +117,6 @@ static struct {
     uint32_t msg_until;
     uint32_t keys, btn;
     uint32_t edit_t, save_t, fx_t;           /* wann gedrückt (0: nicht oder schon gehandelt) */
-    uint32_t rec_ask;                        /* alle 8 Plätze belegt: REC fragt nach (0.8); ein zweites REC in 5 s nimmt auf */
     uint32_t page_t; int page_btn, page_from; /* eine Seitentaste: wann gedrückt, welche, die Seite davor (halten: zurück) */
     int fx_used, fx_last;                    /* FX: zuletzt gedrückte Effekt-Taste (+1), 0 keine */
     uint32_t key_t[NKEYS];                   /* FX: wann die Taste kam */
@@ -148,8 +144,6 @@ static struct {
     uint32_t pend_t;                         /* zuletzt gewählt (nach 1,5 s Ruhe wird scharf geschaltet) */
     int pend_armed;
     int pic_from;                            /* aus welcher Seite der Mood-Screen kam (FX: die Tasten bleiben Effekte) */
-    uint32_t riffs_save_t;
-    uint8_t riffs_save_n;
     uint8_t splash_play;
     uint32_t arr_new_t;
     uint8_t wake_enc;
@@ -616,15 +610,11 @@ static void draw_header(void)
         cv_text(236 - text_w(&FONT_XS, t), 3, &FONT_XS, t, C_GRAY);
         x = 236 - text_w(&FONT_XS, "BPM");
         cv_text(x, 14, &FONT_XS, "BPM", C_DIM);
-        /* Zustand: Play-Dreieck / Pause, REC, BANN */
+        /* Zustand: Play-Dreieck / Pause, BANN */
         int sx = 192;
         if (en_st.stopping) cv_text(sx - 6, 9, &FONT_XS, "END", (plat_ms() / 250u & 1u) ? C_WHITE : C_GRAY);
         else if (en_st.playing) { int k; for (k = 0; k < 7; k++) cv_rect(sx + k, 9 + k / 2, 1, 10 - (k / 2) * 2, C_HI); }
         else { cv_rect(sx, 9, 3, 10, C_GRAY); cv_rect(sx + 5, 9, 3, 10, C_GRAY); }
-        if (en_st.rec || en_st.rec_armed) {
-            int k, r = en_st.rec ? 5 : 3;
-            for (k = -r; k <= r; k++) cv_rect(sx - 14 - (int)fm_sqrtf((float)(r * r - k * k)) + 5, 14 + k, 2 * (int)fm_sqrtf((float)(r * r - k * k)) + 1, 1, RGB(232, 60, 50));
-        }
         if (en_st.bann) cv_text(sx - 46, 9, &FONT_XS, "LOOP", C_WHITE);
     }
     cv_rect(0, 27, 240, 1, C_LINE);
@@ -818,7 +808,7 @@ static void draw_album(void)
 /* Seiten einer Taste: "1/2", "2/2" neben dem Namen (0.9), damit man sieht, dass die Taste weiterblättert */
 static void page_count(int x)
 {
-    static const int8_t G[][3] = {{V_GTR, V_GTR2, -1}, {V_PLAY, V_REC, -1}, {V_BASS, V_TONE, -1}, {V_DRUM, V_DRUM2, -1},
+    static const int8_t G[][3] = {{V_GTR, V_GTR2, -1}, {V_BASS, V_TONE, -1}, {V_DRUM, V_DRUM2, -1},
                                   {V_MIX, V_MIX2, V_ROOM}, {V_SETUP, V_SETUP2, V_GUIDE}, {V_FX, V_VOX, -1}};
     int g, j;
     for (g = 0; g < (int)(sizeof G / sizeof G[0]); g++)
@@ -917,54 +907,6 @@ static void draw_page(void)
                             en_st.keys_own ? "KEYS PLAYING" : "GENERATOR PLAYING";
             cv_text(234 - text_w(&FONT_XS, m), 5, &FONT_XS, m, en_st.keys_own ? C_WHITE : C_GRAY);
         }
-        break;
-    }
-    case V_REC: {
-        for (i = 0; i < EN_NOWN; i++) {
-            int x = 6 + (i % 4) * 58, y = 28 + (i / 4) * 32;
-            int full = en_own[i].bars != 0;
-            cv_rect(x, y, 54, 28, full ? C_LINE : C_BLACK);
-            cv_rect(x, y, 54, 1, C_LINE); cv_rect(x, y + 27, 54, 1, C_LINE);
-            t[0] = 0; t_cat(t, "Riff "); { char n[4]; t_int(n, i + 1); t_cat(t, n); }
-            cv_text(x + 4, y + 2, &FONT_XS, t, full ? C_HI : C_DIM);
-            if (full) {                                /* die Melodie als Punkte */
-                int s;
-                for (s = 0; s < 64; s += 2) { int v = en_own[i].n[s][2] >= 0 ? en_own[i].n[s][2] : en_own[i].n[s][0]; if (v >= 0) cv_pset(x + 4 + s * 46 / 64, y + 26 - (v % 24) / 2, C_WHITE); }
-            }
-        }
-        const char *m = en_st.rec ? "RECORDING" : en_st.rec_armed ? "WAITING FOR THE ONE" : "REC: RECORD";
-        cv_text(234 - text_w(&FONT_XS, m), 5, &FONT_XS, m, en_st.rec || en_st.rec_armed ? RGB(240, 90, 80) : C_GRAY);
-        break;
-    }
-    case V_MIX: case V_MIX2: {                         /* acht Fader mit Pegelanzeige; die Regler steuern die helle Hälfte */
-        static const char *const CH[8] = {"DRUM", "BASS", "GTR 1", "GTR 2", "LEAD", "VOX", "ATMO", "FX"};
-        static const int8_t CP[8] = {P_DLVL, P_BLVL, P_GLVL, P_GLVL2, P_LLVL, P_VOX, P_ATMO, P_FXLVL};
-        int half = ui.view == V_MIX2 ? 4 : 0;
-        const char *m = half ? "SEL: ROOM" : "SEL: 5-8";
-        cv_text(234 - text_w(&FONT_XS, m), 5, &FONT_XS, m, C_GRAY);
-        for (i = 0; i < 8; i++) {
-            int x = 4 + i * 29 + (i >= 4 ? 4 : 0), act = (i >= 4) == (half != 0), v = proj.par[CP[i]];
-            int h = v * 42 / 100, mh = (int)en_st.mix_lvl[i] * 42 / 255;
-            cv_text(x + (26 - text_w(&FONT_T, CH[i])) / 2, 22, &FONT_T, CH[i], act ? C_WHITE : C_DIM);
-            cv_rect(x + 6, 36, 10, 42, C_LINE);
-            cv_rect(x + 6, 78 - h, 10, h, act ? C_HI : C_DIM);
-            cv_rect(x + 18, 78 - mh, 3, mh, act ? C_WHITE : C_GRAY);
-            { char n[6]; t_int(n, v); cv_text(x + (26 - text_w(&FONT_T, n)) / 2, 81, &FONT_T, n, act ? C_HI : C_DIM); }
-        }
-        cv_rect(half ? 124 : 4, 32, 114, 1, C_HI);
-        break;
-    }
-    case V_VOX: {                                      /* die Werte, dazu die Zeile, die gerade gesungen wird */
-        int k;
-        for (k = 0; k < 4; k++) {
-            int p = PAGE_PAR[ui.view][k];
-            int off = knob_hint(p) != 0;                    /* (wie unten an den Reglern; bis 0.8 auch Growl: Silben, kein Tempo, kein Text) */
-            par_text(p, proj.par[p], t);
-            cv_text(6, 26 + k * 13, &FONT_XS, par_name(p), off && p != P_VMODE ? C_DIM : C_GRAY);
-            cv_text(90, 26 + k * 13, &FONT_XS, t, off && p != P_VMODE ? C_DIM : C_HI);
-        }
-        cv_text(6, 80, &FONT_XS, proj.par[P_VMODE] && en_st.vox_on && en_st.vox_text[0] ? (const char *)en_st.vox_text : "-",
-                en_st.vox_on ? C_WHITE : C_DIM);
         break;
     }
     case V_BASS: {                                     /* die Hüllkurve des Basses */
@@ -1082,7 +1024,7 @@ static void draw_fx(void)                                /* (eine Fläche hat h�
 static void draw_guide(void)
 {
     static const char *const G[][2] = {
-        {"PLAY", "plays / rests"}, {"REC", "record a riff"}, {"EDIT", "tap: loop, hold: song"},
+        {"PLAY", "plays / rests"}, {"EDIT", "tap: loop, hold: song"},
         {"SAVE", "save, hold: reset style"}, {"HOME", "Song, Album, Mood"}, {"FX", "Effects (hold + key)"},
         {"PRESETS", "Style"}, {"ALGORITHM", "Progression (Auto, 1..)"}, {"SELECT", "Page (HOME + : tempo)"},
         {"OCT -/+", "Octave of keys and lead"}, {"ENV ARP LFO", "Guitars, Perform, Bass/Key"}, {"SEQ SEL GLO", "Drums, Room, Setup"},
@@ -1092,7 +1034,7 @@ static void draw_guide(void)
     for (i = 0; i < 7; i++) { cv_text(6, 2 + i * 13, &FONT_XS, G[i][0], C_HI); cv_text(70, 2 + i * 13, &FONT_XS, G[i][1], C_GRAY); }
     cv_blit(0, 28);
     cv_begin(240, 58, C_BLACK);
-    for (i = 7; i < 13; i++) { cv_text(6, (i - 7) * 9 - 2, &FONT_T, G[i][0], C_HI); cv_text(80, (i - 7) * 9 - 2, &FONT_T, G[i][1], C_GRAY); }
+    for (i = 7; i < 12; i++) { cv_text(6, (i - 7) * 9 - 2, &FONT_T, G[i][0], C_HI); cv_text(80, (i - 7) * 9 - 2, &FONT_T, G[i][1], C_GRAY); }
     cv_blit(0, 124);
     cv_begin(240, 58, C_BLACK);                          /* (die Anleitung hat keine Regler: der Rest bleibt leer) */
     cv_blit(0, 182);
@@ -1136,7 +1078,7 @@ static int arr_action(int k)
 static void page_reset(int b)
 {
     static const struct { int8_t btn, v1, v2; const char *name; } PG[] = {
-        {B_ENV, V_GTR, V_GTR2, "GUITARS"}, {B_ARP, V_PLAY, V_REC, "PERFORM"}, {B_LFO, V_BASS, V_TONE, "BASS + KEY"},
+        {B_ENV, V_GTR, V_GTR2, "GUITARS"}, {B_ARP, V_PLAY, V_PLAY, "PERFORM"}, {B_LFO, V_BASS, V_TONE, "BASS + KEY"},
         {B_SEQ, V_DRUM, V_DRUM2, "DRUMS"}, {B_SEL, V_MIX, V_MIX2, "MIXER"}};
     int16_t r[P_NPARAMS];
     char t[28];
@@ -1255,11 +1197,11 @@ static void input(void)
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
         int down = (btn & bit) && !(ui.btn & bit), up = !(btn & bit) && (ui.btn & bit);
-        if (ui.view == V_PIC && down && k != B_PLAY && k != B_REC) {           /* Mood-Screen: eine Taste holt die Seite (HOME: Song) */
+        if (k == B_REC) continue;                                              /* REC: ohne Funktion (0.9.1, Rekorder entfernt) */
+        if (ui.view == V_PIC && down && k != B_PLAY) {                         /* Mood-Screen: eine Taste holt die Seite (HOME: Song) */
             view_set(k == B_HOME ? V_SONG : pic_back()); ui.btn = btn; return;
         }
-        if (ui.view == V_PIC && down) view_set(pic_back());   /* PLAY, REC: wirken gleich */
-        if (down && ui.rec_ask && k != B_REC && now - ui.rec_ask < 5000u) { ui.rec_ask = 0; ui_say("RECORDER", "CANCELLED"); }   /* eine andere Taste: nichts ersetzt */
+        if (ui.view == V_PIC && down) view_set(pic_back());   /* PLAY: wirkt gleich */
         if (down) {
             ui.page_from = ui.view;
             switch (k) {
@@ -1269,27 +1211,12 @@ static void input(void)
                 else if (!en_st.stopping) { en_play(0); ui.stop_t = now; ui_say("END", "AT BAR END"); }
                 else { en_play(0); ui.stop_t = now; ui_say("OFF", "NOW"); }
                 break;
-            case B_REC:
-                if (en_st.rec || en_st.rec_armed) { en_rec(0); ui_say("RECORDER", "OFF"); }
-                else {
-                    int tg = en_rec_target();
-                    if (en_own[tg].bars && !(ui.rec_ask && now - ui.rec_ask < 5000u)) {   /* belegt: erst fragen (bis 0.8 sofort ersetzt) */
-                        char t[16] = "REPLACE RIFF ?"; t[13] = (char)('1' + tg); t[14] = '?'; t[15] = 0;
-                        ui.rec_ask = now; ui_say(t, "REC AGAIN = YES");
-                    } else {
-                        int rep = en_own[tg].bars != 0;
-                        ui.rec_ask = 0; en_rec(1);
-                        if (rep) { char t[16] = "REPLACES RIFF "; t[14] = (char)('1' + tg); t[15] = 0; ui_say("REC", t); }
-                        else ui_say("REC", proj.par[P_RECLEN] ? "4 BARS FROM THE ONE" : "2 BARS FROM THE ONE");
-                    }
-                }
-                break;
             case B_EDIT: ui.edit_t = now; break;
             case B_SAVE: ui.save_t = now; break;
             case B_FX: ui.fx_t = now; ui.fx_used = 0; break;
             case B_HOME: view_set(ui.view == V_SONG ? V_ALBUM : ui.view == V_ALBUM ? V_PIC : V_SONG); break;
             case B_ENV: view_set(ui.view == V_GTR ? V_GTR2 : V_GTR); ui.page_t = now; ui.page_btn = B_ENV; break;
-            case B_ARP: view_set(ui.view == V_PLAY ? V_REC : V_PLAY); ui.page_t = now; ui.page_btn = B_ARP; break;
+            case B_ARP: view_set(V_PLAY); ui.page_t = now; ui.page_btn = B_ARP; break;
             case B_LFO: view_set(ui.view == V_BASS ? V_TONE : V_BASS); ui.page_t = now; ui.page_btn = B_LFO; break;
             case B_SEQ: view_set(ui.view == V_DRUM ? V_DRUM2 : V_DRUM); ui.page_t = now; ui.page_btn = B_SEQ; break;
             case B_SEL: view_set(ui.view == V_MIX ? V_MIX2 : ui.view == V_MIX2 ? V_ROOM : V_MIX); ui.page_t = now; ui.page_btn = B_SEL; break;
@@ -1397,7 +1324,6 @@ static void lights(void)
     if (!proj.leds) { plat_lights(0, 0, 0, 0, 0); return; }
     b |= 1u << VB[ui.view];
     if (en_st.playing && !(en_st.stopping && (plat_ms() / 250u & 1u))) b |= LED_PLAY_GREEN;   /* blinkt beim Ende */
-    if (en_st.rec || (en_st.rec_armed && (plat_ms() / 250u & 1u))) b |= 1u << B_REC;
     if (ui.dirty || ui.riffs_dirty) b |= 1u << B_SAVE;
     if (en_st.bann) b |= 1u << B_EDIT;
     if (is_fx_mode()) {
@@ -1489,23 +1415,6 @@ void ui_frame(void)
     {   /* die Reise hat die Tonart gewechselt (der Stil bleibt) */
         static int last_off;
         if (en_st.key_off != last_off) { last_off = en_st.key_off; if (en_st.playing && ui.view != V_PIC) ui_say("NEW KEY", NOTE_NAME[ui_root()]); ui.redraw = 1; }
-    }
-    /* der Rekorder hat ein Riff abgelegt */
-    if (en_own_new) {
-        char t[8];
-        if (en_own_new == 0xFF) { en_own_new = 0; ui_say("NOTHING PLAYED", "HOLD KEYS, THEN REC"); }
-        else {
-            t_int(t, en_own_new);
-            en_own_new = 0;
-            ui.riffs_save_t = now ? now : 1;                 /* in den Flash erst in einer Pause (oder 3 s danach) */
-            ui.riffs_save_n = (uint8_t)t[0];
-            ui_say("RIFF IN RAM", t);                        /* (bis 20.12.: RIFF SAVED, bevor geschrieben war) */
-        }
-    }
-    if (ui.riffs_save_t && (!en_st.playing || (int32_t)(now - ui.riffs_save_t) >= 3000)) {
-        char t[2] = {(char)ui.riffs_save_n, 0};
-        ui.riffs_save_t = 0;
-        if (riffs_save() == 0) ui_say("RIFF SAVED", t); else { ui_say("SAVE FAILED", "PRESS SAVE TO RETRY"); ui.riffs_dirty = 1; }
     }
     /* Rechenlast (für die Messung am Gerät: Setup) */
     {

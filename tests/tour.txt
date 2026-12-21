@@ -26,9 +26,6 @@ wait 1500
 shot play_hold.png
 expect keys_own 1
 key 11 up
-tap ARP
-wait 300
-shot rec.png
 tap LFO
 wait 300
 shot bass.png

@@ -32,8 +32,8 @@ enum {
     P_DLVL, P_KTUNE, P_KDEC, P_KCLICK,         /* Drums: Pegel, Kick */
     P_SNARE, P_CYM, P_FILLS, P_HUMAN,          /* Drums 2: Snare-Ton, Becken, Fills, Humanize */
     P_REV, P_SIZE, P_ATMO, P_WIND,             /* Raum und Atmo */
-    P_KEYS, P_VOICING, P_KRATE, P_OWN,         /* Spielen: Tasten-Modus, Voicing, Raster beim Halten, eigene Riffs % */
-    P_RECLEN,                                  /* Riff-Rekorder: Länge in Takten (2, 4) */
+    P_KEYS, P_VOICING, P_KRATE, P_OWN,         /* Spielen: Tasten-Modus, Voicing, Raster beim Halten; P_OWN seit 0.9.1 ohne Wirkung (Platz im Speicher) */
+    P_RECLEN,                                  /* (bis 0.9 Riff-Rekorder: Länge; seit 0.9.1 ohne Wirkung, Platz im Speicher) */
     P_FXLVL, P_FXAUTO, P_VOX, P_FXREV,         /* Effekte: Pegel, Auto-FX, Stimmen-Pegel, Effekt-Hall */
     P_JOURNEY,                                 /* Reise: Aus (Song wiederholt), Bleiben, Manchmal, Oft */
     P_SPEAKER,                                 /* Lautsprecher-Modus: Auto, Aus, An */
@@ -47,7 +47,7 @@ enum {
     P_ACCENT,                                  /* (seit Format 7) Akzente: Aus, Leicht (30 %), An (60 %), je Stil */
     P_POOL,                                    /* Auto pool: woraus Auto-FX wählt: Alle, Band, Klang (Klang, Raum, Stimmen) */
     P_OUTLVL,                                  /* Ausgang: 0, -6, -12 dB nach dem Limiter (Gerät) */
-    P_CLICK,                                   /* Click beim Aufnehmen: Aus, An */
+    P_CLICK,                                   /* (0.9 Click beim Aufnehmen; seit 0.9.1 ohne Wirkung, Platz im Speicher) */
     P_NPARAMS
 };
 typedef struct {
@@ -119,7 +119,6 @@ void en_keys_off(void);
 void en_fx(int i, int on);                     /* Effekt i an (1) / aus (0) */
 void en_fx_off(void);
 void en_vocals(int on);                       /* Vocal-Ebene (Demo): Whisper singt in den Hauptteilen */
-void en_rec(int on);                           /* Riff-Rekorder: Aufnahme ab dem nächsten Takt / stoppen */
 void en_out(int headphones);                   /* 0 Lautsprecher, 1 Kopfhörer */
 /* vorgemerkter Wechsel: Werte vormerken (stage), dann scharf schalten. Am Wechselpunkt (P_SWITCH) übernimmt die Engine
  * sie und beginnt auf der Eins einen neuen Song; ohne Wiedergabe sofort. cancel verwirft alles Vorgemerkte. */
@@ -136,9 +135,7 @@ typedef struct {
     uint8_t rsv;
     int8_t n[EN_RIFF_STEPS][3];
 } en_riff_t;
-extern en_riff_t en_own[EN_NOWN];              /* die Oberfläche lädt / speichert sie mit dem Projekt */
-int en_rec_target(void);                       /* Platz der nächsten Aufnahme (0..7; alle belegt: der älteste) */
-extern volatile uint8_t en_own_new;            /* der Rekorder hat ein Riff abgelegt (Slot + 1); die Oberfläche speichert */
+extern en_riff_t en_own[EN_NOWN];              /* Riffs aus dem Rekorder bis 0.9: nur geladen und unverändert wieder gespeichert */
 
 /* der Render (Audio-Interrupt): n Stereo-Frames, 24 Bit in int32; gain Q12 (MASTER) */
 void en_render(int32_t *out_lr, uint32_t n, uint32_t gain_q12);
@@ -156,7 +153,7 @@ typedef struct {
     uint8_t chord_root[4];                     /* Grundtöne (0..11, relativ zur Tonart) des Riffs jetzt */
     uint8_t chord_n;
     uint8_t chord_i;                           /* der Akkord jetzt */
-    uint8_t playing, stopping, bann, rec, rec_armed;   /* stopping: der Takt wird zu Ende gespielt */
+    uint8_t playing, stopping, bann;   /* stopping: der Takt wird zu Ende gespielt */
     uint8_t keys_own;                          /* die Tasten haben die Gitarren */
     uint8_t lead_on;
     float out_level, kick_glow, snare_glow, crash_glow, gtr_glow;

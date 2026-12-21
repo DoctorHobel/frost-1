@@ -1,7 +1,7 @@
 /* FROST-1: die Engine ohne Oberfläche als WAV (Hörproben, Pegel, Rechenzeit).
  *   cc -O2 -DEN_HOST -Iapp/dsp -Ibase/include -o sketch tools/sketch.c app/dsp/frost.c
  *   ./sketch STYLE SECONDS out.wav [SEED] ["t=SEC cmd" ...] (Befehle: fxon=N, fxoff=N, keyon=NOTE, keyoff=NOTE,
- *   part=P, set=P:V, rec, next, vocals) */
+ *   part=P, set=P:V, next, vocals) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,7 +46,6 @@ int main(int argc, char **argv)
                 else if (sscanf(cmd, "keyoff=%d", &x) == 1) en_key(x, 0);
                 else if (sscanf(cmd, "part=%d", &x) == 1) en_part_req(x);
                 else if (sscanf(cmd, "set=%d:%d", &x, &y) == 2) en_set(x, y);
-                else if (!strcmp(cmd, "rec")) en_rec(1);
                 else if (!strcmp(cmd, "next")) en_next_part();
                 else if (!strcmp(cmd, "vocals")) en_vocals(1);
                 argv[a][0] = '!';
@@ -63,7 +62,6 @@ int main(int argc, char **argv)
     }
     fclose(f);
     double cpu = (double)(clock() - c0) / CLOCKS_PER_SEC;
-    if (en_own_new) { int s2; printf("Rekorder: Slot %d, %d Takte, Schritte:", en_own_new, en_own[en_own_new - 1].bars); for (s2 = 0; s2 < 64; s2 += 8) printf(" %d/%d/%d", en_own[en_own_new - 1].n[s2][0], en_own[en_own_new - 1].n[s2][1], en_own[en_own_new - 1].n[s2][2]); printf("\n"); }
     printf("%s: %.1f s, Stil %d, Seed %u, Peak %.3f, Titel \"%s\", Teile %d, Rechenzeit %.2f s (%.1f%% Echtzeit)\n",
            out, secs, style, seed, peak, (const char *)en_st.title, en_st.nparts, cpu, 100.0 * cpu / secs);
     return 0;

@@ -380,12 +380,11 @@ finding("Tasten", sdist(win(x, 0, 2), win(x, 2.3, 4.4)) > 0.6, "Lead-Modus: Tast
 d, log = run("arranger", ["wait 6000", "tap ARP", "turn K1 2", "wait 300", "tapkey 7", "wait 2600", "expect ptype 4", "shot after.png"])
 finding("Tasten", "FAIL" not in log, "Arrangeur: weisse Taste 5 waehlt die Bridge (am Taktende)", "ok" if "FAIL" not in log else log[-160:])
 
-# ------------------------------------------------------------------ 6 Rekorder, Speichern, Neustart
-d, log = run("recorder", ["wait 6000", "tap ARP", "tap REC", "key 11 down", "wait 9000", "key 11 up", "key 12 down", "wait 300", "key 12 up",
-                          "wait 2000", "expect own0 4", "reboot", "wait 2000", "expect own0 4"])
-finding("Rekorder", "FAIL" not in log, "REC nimmt 4 Takte auf und behaelt sie nach Neustart", "ok" if "FAIL" not in log else log[-200:])
-d, log = run("rec_empty", ["wait 6000", "tap REC", "wait 8000", "expect own0 0", "shot msg.png"])
-finding("Rekorder", "FAIL" not in log, "REC ohne Tasten: kein leeres Riff gespeichert", "ok" if "FAIL" not in log else log[-160:])
+# ------------------------------------------------------------------ 6 Speichern, Neustart (0.9.1: der Rekorder ist entfernt)
+d, log = run("rec_dead", ["wait 6000", "tap ARP", "expect view 5", "tap REC", "key 11 down", "wait 9000", "key 11 up", "wait 3500", "expect own0 0",
+                          "expect store_writes 0", "expect view 5", "tap ARP", "expect view 5", "shot perform.png", "leds"])
+ok = "FAIL" not in log and "REC" not in log[log.find("leds:"):].split("|")[0]
+finding("Bedienung", ok, "REC ohne Funktion (kein Riff, nichts gespeichert, LED aus); ARP zeigt nur PERFORM", "ok" if ok else log[-200:])
 # Auto-FX hoch: Stimmen und Chor dürfen nie stehen bleiben (auch über Stilwechsel)
 lines = START + ["tap FX", "tap FX", "spin K1 -3", "tap FX", "tap PLAY", "wait 2000", "tap FX", "spin K2 100"]   # (Vocals aus)
 for k in range(7):          # sieben Wechsel: zurück bei Raw (die Nachtwache hat ihren eigenen Chor)
@@ -430,10 +429,6 @@ d, log = run("war_off", START + ["turn PRESET 1 120"] * 6 + ["wait 300", "expect
 finding("Bedienung", "FAIL" not in log, "War abgeschaltet: PRESET springt von Ortho zu Nachtwache und zurueck", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 d, log = run("edit_new", ["wait 9000", "expect part 1", "press EDIT", "wait 1150", "release EDIT", "wait 30", "expect pending 0", "expect part 0"])
 finding("Bedienung", "FAIL" not in log, "EDIT gehalten: neuer Song sofort (nicht vorgemerkt)", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
-# D4: der Rekorder schreibt nicht mitten im Spiel in den Flash, sondern erst 3 s danach (oder im Stopp)
-d, log = run("rec_deferred", ["wait 6000", "expect store_writes 0", "tap ARP", "tap REC", "key 11 down", "wait 6500", "expect own0 4",
-                              "expect store_writes 0", "key 11 up", "wait 3000", "expect store_writes 1"])
-finding("Rekorder", "FAIL" not in log, "Rekorder: speichert nicht sofort im Spiel, sondern 3 s spaeter", "ok" if "FAIL" not in log else log[log.find("FAIL"):][:160])
 d, log = run("persist", ["wait 3000", "turn PRESET 2 150", "wait 4500", "spin K1 5", "tap SAVE", "wait 500", "reboot", "wait 2000",
                          "expect style 2", "expect dirty 0"])
 finding("Speichern", "FAIL" not in log, "SAVE + Neustart: Stil bleibt", "ok" if "FAIL" not in log else log[-200:])
@@ -639,7 +634,7 @@ finding("Bedienung", "FAIL" not in log, "Mood-Screen: der erste Dreh weckt nur (
 
 # ------------------------------------------------------------------ 8 Bildschirme
 shots = ["wait 3000", "shot song.png", "tap HOME", "shot album.png", "tap HOME", "wait 300", "shot pic.png", "tap HOME", "wait 300",
-         "tap ENV", "shot gtr.png", "tap ENV", "shot gtr2.png", "tap ARP", "shot play.png", "tap ARP", "shot rec.png", "tap LFO", "shot bass.png", "tap LFO", "shot tone.png",
+         "tap ENV", "shot gtr.png", "tap ENV", "shot gtr2.png", "tap ARP", "shot play.png", "tap LFO", "shot bass.png", "tap LFO", "shot tone.png",
          "tap ARP", "turn K1 2", "shot arr.png", "turn K1 -2", "tap SEQ", "shot drum.png", "tap SEQ", "shot drum2.png", "tap SEL", "shot mixer.png", "tap SEL", "shot mixer2.png", "tap SEL", "shot room.png", "tap GLO", "shot setup.png", "tap GLO",
          "shot setup2.png", "tap GLO", "shot guide.png", "tap FX", "shot fx.png", "tap FX", "shot vocals.png", "tap FX", "press HOME", "turn SELECT 3", "release HOME",
          "shot tempo.png", "turn ALGO 1", "shot prog.png", "wait 2000"]

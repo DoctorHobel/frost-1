@@ -44,7 +44,6 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "cmask")) *got = proj.par[P_CMASK];
     else if (!strcmp(what, "keysmode")) *got = proj.par[P_KEYS];
     else if (!strcmp(what, "keynotes")) { int k, n = 0; for (k = 0; k < NKEYS; k++) n += ui.key_note[k] != 0; *got = n; }   /* Tasten, die gerade einen Ton halten */
-    else if (!strcmp(what, "msg_riff")) *got = ui.msg[0][0] == 'R' && ui.msg[0][5] == 'S';   /* "RIFF SAVED" steht da */
     else if (!strcmp(what, "migrate_v1")) {              /* ein Speicherstand von 0.1-beta: lädt er? (stellt danach zurück) */
         static project_v1_t o;
         project_t keep = proj;

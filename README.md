@@ -1,6 +1,6 @@
 # FROST-1 (BETA)
 
-**A black metal generator for the M-VAVE FM-1.** Riffs, drums, bass and atmosphere play by themselves, song after song, in seven styles: Raw, Atmospheric, Depressive, Symphonic, Blackgaze, Dissonant and Nightwatch (dungeon synth interludes). Plus tremolo hold (you hold the keys, the device does the picking), riff recorder, arranger, vocals, mixer, 20 effects, album and mood screen.
+**A black metal generator for the M-VAVE FM-1.** Riffs, drums, bass and atmosphere play by themselves, song after song, in seven styles: Raw, Atmospheric, Depressive, Symphonic, Blackgaze, Dissonant and Nightwatch (dungeon synth interludes). Plus tremolo hold (you hold the keys, the device does the picking), arranger, vocals, mixer, 19 effects, album and mood screen.
 
 ![FROST-1 on the FM-1](docs/img/screen-song.png)
 
@@ -22,6 +22,8 @@
 ## Saved projects
 
 FROST-1 carries over its own saves from earlier versions. It does not read projects saved by other firmwares, and saving in FROST-1 may replace them.
+
+**Note for earlier beta users:** the riff recorder was removed in 0.9.1. Riffs you recorded in earlier betas are no longer played by the generator. They stay unchanged in the device memory.
 
 ## Build it yourself
 

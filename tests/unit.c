@@ -506,25 +506,6 @@ static void vox_tests(void)
     for (i = 0; i < (int)(sizeof VWORDS / sizeof VWORDS[0]); i++) for (k = 0; VWORDS[i].ph[k] != 0xFF; k++) bad += (VWORDS[i].ph[k] & 0x7F) >= VP_COUNT;
     check(bad == 0, "Fluestern: alle Laute in der Lauttabelle");
 }
-static void rec_tests(void)                     /* Rekorder (20.12.): Taktart mitgespeichert, Zielplatz sichtbar */
-{
-    static riff_t R; en_riff_t o; int i;
-    memset(&o, 0, sizeof o); o.bars = 2;
-    for (i = 0; i < EN_RIFF_STEPS; i++) o.n[i][0] = o.n[i][1] = o.n[i][2] = -1;
-    o.rsv = 12; own_into(&R, &o);
-    check((R.meter & 3) == M_34, "Rekorder: altes Riff mit 12 Sechzehnteln bleibt 3/4");
-    o.rsv = (uint8_t)(0x80 | (M_68 << 5) | 12); own_into(&R, &o);
-    check((R.meter & 3) == M_68 && R.blen == 12, "Rekorder: neues Riff merkt 6/8");
-    o.rsv = (uint8_t)(0x80 | (M_34 << 5) | 12); own_into(&R, &o);
-    check((R.meter & 3) == M_34, "Rekorder: neues Riff merkt 3/4");
-    en_riff_t keep[EN_NOWN]; memcpy(keep, en_own, sizeof keep);
-    memset(en_own, 0, sizeof en_own); en_own[0].bars = 2;
-    check(en_rec_target() == 1, "Rekorder: Ziel ist der erste freie Platz");
-    for (i = 0; i < EN_NOWN; i++) en_own[i].bars = 2;
-    own_rr = 5;
-    check(en_rec_target() == 5, "Rekorder: alle belegt, Ziel ist der naechste zum Ueberschreiben");
-    memcpy(en_own, keep, sizeof keep); own_rr = 0;
-}
 /* ------------------------------------------------------------ 0.8: Exact, Reproduzierbarkeit, Titelsperre */
 static uint32_t log_hash;                       /* Zeilen der Vocal-Ebene und Effekt-Wechsel, als Prüfsumme */
 static void play_log(int st, uint32_t seed, float acc, uint32_t pre_seed, float secs)
@@ -545,32 +526,6 @@ static void play_log(int st, uint32_t seed, float acc, uint32_t pre_seed, float 
 static void v08_tests(void)
 {
     int16_t q[P_NPARAMS]; int32_t buf[512]; int i, k; char t[120];
-    /* Exact: F3 gehalten, Aufnahme, Wiedergabe in derselben Tonhöhe (bis 0.8: eine Oktave höher); Pause bleibt Pause */
-    static const int ST[3] = {ST_DSBM, ST_GAZE, ST_NIGHT};
-    for (k = 0; k < 3; k++) {
-        en_init(); en_style_recipe(ST[k], q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
-        en_set(P_FXAUTO, 0); en_set(P_VMODE, 0); en_set(P_KEYS, KEYS_HOLD); en_set(P_VOICING, VO_EXACT); en_set(P_RECLEN, 0);
-        memset(en_own, 0, sizeof en_own); en_own_new = 0;
-        en_new_song(666); en_play(1);
-        for (i = 0; i < 44100 * 3 / 256; i++) en_render(buf, 256, 4096);
-        en_key(53, 1); en_rec(1);
-        int8_t live[3] = {-1, -1, -1}; int got = 0, rel = 0; long nf = 0;
-        while (nf < 44100L * 20 && !en_own_new) {
-            en_render(buf, 256, 4096); nf += 256;
-            if (rec_state == 2 && !got) { key_voicing(live); got = 1; }
-            if (rec_state == 2 && !rel && rec_step >= rec_len / 2 + 2) { en_key(53, 0); rel = 1; }
-        }
-        static riff_t R; int ok = en_own_new > 0 && en_own_new != 0xFF, rests = 0, lo = low_root();
-        if (ok) {
-            own_into(&R, &en_own[en_own_new - 1]);
-            for (i = 0; i < 3; i++) if ((live[i] >= 0) != (R.n[0][i] >= 0) || (live[i] >= 0 && live[i] != lo + R.lo_off + R.n[0][i])) ok = 0;
-            for (i = rec_len / 2 + 4; i < rec_len; i++) if (R.n[i][0] < 0) rests++;
-        }
-        snprintf(t, sizeof t, "Exact (%s, Seed 666, F3): gespielter Ton %d, Wiedergabe %d, Pausen im 2. Takt %d", EN_STYLE_NAME[ST[k]], live[0],
-                 ok ? lo + R.lo_off + R.n[0][0] : -99, rests);
-        check(ok && rests > 0, t);
-        memset(en_own, 0, sizeof en_own); en_own_new = 0;
-    }
     /* Whisper-Zeilen und Auto-FX: gleich über alle Akzentstufen (bis 0.8 verschob jeder leisere Anschlag die Zufallsfolge) */
     uint32_t h[3]; float A[3] = {0.0f, 0.6f, 1.2f};
     for (k = 0; k < 3; k++) { play_log(ST_ATMO, 7335, A[k], 0, 120.0f); h[k] = log_hash; }
@@ -619,10 +574,10 @@ static long song_log(int st, uint32_t seed, int vmode, int accent, uint32_t pre_
     return nf;
 }
 /* ein Lauf in einem frischen Prozess (die Engine hat statische Zustände, die en_init nicht alle zurücksetzt): 4 s Vorlauf,
- * dann 1 s nach out (Stereo); rec: ab dem Vorlauf aufnehmen */
+ * dann 1 s nach out (Stereo) */
 #include <unistd.h>
 #include <sys/wait.h>
-static void fresh_render(int st, uint32_t seed, int p, int v, int rec, int32_t *out)
+static void fresh_render(int st, uint32_t seed, int p, int v, int32_t *out)
 {
     int fd[2]; pid_t pid; long nf;
     if (pipe(fd) != 0) return;
@@ -633,7 +588,6 @@ static void fresh_render(int st, uint32_t seed, int p, int v, int rec, int32_t *
         en_init(); en_style_recipe(st, q); for (i = 0; i < P_NPARAMS; i++) en_set(i, q[i]);
         en_set(P_FXAUTO, 0); en_set(p, v); en_out(1); en_new_song(seed); en_play(1);
         for (nf = 0; nf < 44100L * 4; nf += 256) en_render(buf, 256, 4096);
-        if (rec) en_rec(1);
         for (nf = 0; nf < 44100; nf += 256) { en_render(buf, 256, 4096); if (write(fd[1], buf, 2 * 256 * 4) < 0) break; }
         _exit(0);
     }
@@ -725,22 +679,12 @@ static void v09_tests(void)
     {
         static int32_t a[44100 * 2], b[44100 * 2]; int lv; double worst = 0;
         for (lv = 1; lv <= 2; lv++) {
-            fresh_render(ST_RAW, 5291, P_OUTLVL, 0, 0, a); fresh_render(ST_RAW, 5291, P_OUTLVL, lv, 0, b);
+            fresh_render(ST_RAW, 5291, P_OUTLVL, 0, a); fresh_render(ST_RAW, 5291, P_OUTLVL, lv, b);
             double g = lv == 1 ? 0.50119 : 0.25119;
             for (i = 0; i < 44100 * 2; i++) { double d = fabs((double)b[i] - g * (double)a[i]) / 8388608.0; if (d > worst) worst = d; }
         }
         snprintf(t, sizeof t, "Out level -6 / -12 dB: Abweichung vom reinen Pegel hoechstens %.7f", worst);
         check(worst < 1e-5, t);
-    }
-    /* Click: nur beim Aufnehmen (und beim Warten auf die Eins), sonst bitgleich */
-    {
-        static int32_t a[44100 * 2], b[44100 * 2]; int rec, diff[2] = {0, 0};
-        for (rec = 0; rec < 2; rec++) {
-            fresh_render(ST_NIGHT, 5243, P_CLICK, 0, rec, a); fresh_render(ST_NIGHT, 5243, P_CLICK, 1, rec, b);
-            for (i = 0; i < 44100 * 2; i++) if (a[i] != b[i]) diff[rec]++;
-        }
-        snprintf(t, sizeof t, "Click: ohne Aufnahme bitgleich (%d Abweichungen), beim Aufnehmen hoerbar (%d Samples anders)", diff[0], diff[1]);
-        check(diff[0] == 0 && diff[1] > 1000, t);
     }
     /* Songform: alte Favoriten (Form 0) sind Teil für Teil und Note für Note wie 0.8 (Prüfsummen aus 38bcb4e); neue Songs
      * nehmen die Form von heute, auch der nächste Song nach einem alten Favoriten (Reise) */
@@ -775,19 +719,32 @@ static void v09_tests(void)
         { long nf; uint32_t no = 0; for (nf = 0; nf < 44100L * 400; nf += 256) { en_render(buf, 256, 4096); if (!no) no = en_st.song_no; if (en_st.song_no != no) break; } }
         check(en_st.form == EN_FORM_NOW, "Songform: nach einem alten Favoriten kommt der naechste Song in der Form von heute");
     }
-    /* echte Exact-Aufnahmen aus 0.8 (F3, Pause im 2. Takt; 6/8, 3/4, 4/4): Tonhöhe, Pausen und Taktart wie aufgenommen */
+    /* 0.9.1: der Rekorder ist entfernt. Neue Songs sind Teil für Teil und Note für Note wie in 0.9-beta (Prüfsummen aus 4cbbfc4,
+     * Form 1); gespeicherte Riffs aus 0.6 / 0.8 (echte Exact-Aufnahmen, Own riffs 100) ändern keinen Song mehr */
     {
-        int ok = 1, r; static riff_t R; char d[160] = "";
-        for (r = 0; r < (int)(sizeof REC08 / sizeof REC08[0]); r++) {
-            en_riff_t o; int rests = 0, L; memcpy(&o, REC08[r].bytes, sizeof o);
-            en_init(); style_set(ST_DSBM); do_cmds();
-            own_into(&R, &o); L = R.bars * riff_blen(&R);
-            for (i = L / 2 + 2; i < L; i++) if (R.n[i][0] < 0) rests++;
-            if (low_root() + R.lo_off + R.n[0][0] != REC08[r].live || (R.meter & 3) != REC08[r].meter || rests == 0) ok = 0;
-            snprintf(d + strlen(d), sizeof d - strlen(d), " %s: Ton %d (soll %d), Pausen %d;", REC08[r].meter == M_68 ? "6/8" : REC08[r].meter == M_34 ? "3/4" : "4/4",
-                     low_root() + R.lo_off + R.n[0][0], REC08[r].live, rests);
+        static const struct { int st; uint32_t seed, h; } G[] = {{ST_RAW, 5291, 0xbba8ba4au}, {ST_ATMO, 7335, 0xc5566337u}, {ST_DSBM, 5984, 0x3a39e19du},
+            {ST_SYMPH, 6185, 0x164f22a6u}, {ST_GAZE, 5416, 0xe19576b4u}, {ST_ORTHO, 5520, 0x16264b16u}, {ST_NIGHT, 5243, 0x2d9fd5fbu}, {ST_RAW, 666, 0x4a1deb20u}};
+        int ok = 1, f, w;
+        for (w = 0; w < 2; w++) for (f = 0; f < 8; f++) {
+            int fd[2]; uint32_t res = 0; pid_t pid;
+            if (pipe(fd) != 0) { ok = 0; break; }
+            if ((pid = fork()) != 0) { close(fd[1]); if (read(fd[0], &res, sizeof res) != (ssize_t)sizeof res) res = 0; close(fd[0]); waitpid(pid, 0, 0);
+                if (res != G[f].h) { ok = 0; printf("     %s %u%s: %08x (soll %08x)\n", EN_STYLE_NAME[G[f].st], (unsigned)G[f].seed, w ? " mit Riffs" : "", (unsigned)res, (unsigned)G[f].h); }
+                continue; }
+            close(fd[0]);
+            memset(en_own, 0, sizeof en_own);
+            if (w) for (i = 0; i < (int)(sizeof REC08 / sizeof REC08[0]); i++) memcpy(&en_own[i], REC08[i].bytes, sizeof(en_riff_t));
+            en_init(); style_set(G[f].st); en_set(P_FXAUTO, 0); en_set(P_VMODE, 0); if (w) en_set(P_OWN, 100);
+            en_new_song_form(G[f].seed, 1); en_play(1); en_render(buf, 256, 4096); v2_finish();
+            uint32_t h = 2166136261u; unsigned j;
+            for (i = 0; i < nparts; i++) { const part_t *p = &parts[i]; uint8_t v[] = {p->type, p->bars, p->feel, p->riff, p->lead, p->tmul, p->nel, p->el[0], p->el[1], p->el[2], p->el[3],
+                p->intens, p->trans, p->lmask, p->link, p->thin, p->fade, p->harm, p->slen, p->hrate, p->solo1, p->ldel, p->garp, p->gout, p->lsoft}; for (j = 0; j < sizeof v; j++) h = (h ^ v[j]) * 16777619u; }
+            { int used[64] = {0}, e; for (i = 0; i < nparts; i++) for (e = 0; e < 4; e++) if (parts[i].el[e] < 64) used[parts[i].el[e]] = 1;
+              for (i = 0; i < R_N && i < 64; i++) if (used[i]) { const uint8_t *q2 = (const uint8_t *)&riffs[i]; for (j = 0; j < sizeof(riff_t); j++) h = (h ^ q2[j]) * 16777619u; } }
+            if (write(fd[1], &h, sizeof h) < 0) {}
+            _exit(0);
         }
-        snprintf(t, sizeof t, "Exact-Riffs aus 0.8:%s", d); check(ok, t);
+        check(ok, "Ohne Rekorder: neue Songs wie 0.9-beta (8 Songs, 7 Stile); gespeicherte Riffs aus 0.8 und Own riffs 100 aendern nichts");
     }
     /* Gitarrenregelung: Symphonic (ATMO-Standard 100) dünnt nicht aus; Mönchschor bei FX 0 ohne Platz; Filter nach Stilwechsel
      * wie direkt gestartet; Lautsprecher höchstens Körper B */
@@ -846,7 +803,6 @@ int main(void)
     climax_tests();
     stop_tests();
     vox_tests();
-    rec_tests();
     v08_tests();
     v09_tests();
     return fails ? 1 : 0;
