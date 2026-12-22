@@ -211,6 +211,36 @@ int app_expect(const char *what, int *got)
         for (k = 0; k < 4; k++) { int p = PAGE_PAR[ui.view][k]; if (p >= 0 && knob_hint(p)) m |= 1 << k; }
         *got = m;
     }
+    else if (!strcmp(what, "slot")) *got = ui.fav_slot;
+    else if (!strcmp(what, "favs")) { int k, m = 0; for (k = 0; k < NFAV; k++) if (riffs_store.fav[k].used) m |= 1 << k; *got = m; }
+    else if (!strcmp(what, "keyoff")) *got = en_st.key_off;
+    else if (!strcmp(what, "chaos")) *got = proj.par[P_CHAOS];
+    else if (!strcmp(what, "minor")) *got = proj.par[P_MINOR];
+    else if (!strcmp(what, "form")) *got = en_st.form;
+    else if (!strcmp(what, "bars")) { int k, n = 0; for (k = 0; k < en_st.nparts; k++) n += en_st.part_bars[k]; *got = n; }   /* Takte des Songs */
+    else if (!strcmp(what, "dark")) *got = ui.dark;
+    else if (!strcmp(what, "rev")) *got = proj.par[P_REV];
+    else if (!strcmp(what, "own7mark")) *got = riffs_store.own[EN_NOWN - 1].bars;
+    else if (!strcmp(what, "logo_ok")) *got = logo_seed == en_st.seed && logo_style == en_st.song_style;
+    else if (!strcmp(what, "song_other")) *got = en_st.seed != 666u;   /* nicht mehr der erste Song */
+    else if (!strcmp(what, "mark_seed") || !strcmp(what, "seed_marked")) {   /* den Seed merken, später vergleichen */
+        static uint32_t m;
+        if (what[0] == 'm') m = en_st.seed;
+        *got = m == en_st.seed;
+    }
+    else if (!strcmp(what, "print_seed")) { printf("  seed %08x\n", (unsigned)en_st.seed); *got = 1; }
+    else if (!strcmp(what, "steady_songs")) { extern int en_entropy_off; en_entropy_off = 1; *got = 1; }   /* Klangvergleiche: immer dieselbe Songfolge */
+    else if (!strcmp(what, "consistent")) {               /* Oberfläche und Engine haben dieselben Werte, der Song gehört zum Stil */
+        int k, ok = proj.par[P_STYLE] == en_st.song_style;
+        for (k = 0; k < P_NPARAMS; k++) if (en_get(k) != proj.par[k]) ok = 0;
+        *got = ok;
+    }
+    else if (!strcmp(what, "bad_prog")) { proj.par[P_PROG] = 8; *got = 1; }   /* (eine Folge, die nur Raw hat) */
+    else if (!strcmp(what, "old_fav")) {                  /* Platz 1 wie von 0.9.2: Seed, Stil, Songform 1, keine Werte dazu */
+        riffs_store.fav[0].seed = 666u; riffs_store.fav[0].style = 0; riffs_store.fav[0].used = 1;
+        riffs_store.fav[0].rsv[0] = 1; riffs_store.fav[0].rsv[1] = 0;
+        *got = riffs_save() == 0;
+    }
     else if (!strcmp(what, "pending")) *got = pend_any() ? 1 + ui.pend_armed : 0;
     else if (!strcmp(what, "playing")) *got = en_st.playing;
     else if (!strcmp(what, "stopping")) *got = en_st.stopping;

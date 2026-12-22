@@ -26,7 +26,7 @@ KEY = {i: (FXKEY.index(i) if i in FXKEY else None) for i in range(len(_fxe))}
 def finding(area, ok, what, detail=""):
     FINDINGS.append({"area": area, "ok": bool(ok), "what": what, "detail": detail})
 
-START = ["jack in", "wait 300", "tap HOME", "wait 500"]                              # Kopfhörer, den Splash wegtippen
+START = ["expect steady_songs 1", "jack in", "wait 300", "tap HOME", "wait 500"]     # immer dieselben Songs; Kopfhörer, den Splash wegtippen
 PRELUDE = START + ["tap PLAY", "tap FX", "spin K2 -40", "tap FX", "spin K1 -3", "tap FX", "wait 200"]   # PLAY, Auto-FX und Vocals aus (vergleichbar)
 
 def run(name, lines, prelude=True):
@@ -259,8 +259,15 @@ knob_effect("Atmo 0 vs 100 (Mixer, im Song)", "MIX2", "K3", -100, 100, lambda a,
 FXLINE = ["wait 6000", "tap EDIT", "PRE", "tap FX", "wav a.wav", "wait 3000", "KEY", "wait 4000", "KEY", "wait 4000"]
 CALM = {0, 2}                 # Blast jetzt, Raserei: in einem ruhigen Teil prüfen (Raserei-Regler 25)
 ONESHOT = {4: (3.0, 4.6), 9: (3.0, 5.6), 13: (3.0, 4.6)}   # Pick-Slide, Fill, Reverse: kurz
+ONCE_KEYS = {FXKEY.index(FXI[n]) for n in ("Fill", "Bell", "Pick slide")}
 def fxl(key, calm):
-    return [("wait 90" if l == "KEY" and key is None else f"tapkey {key}" if l == "KEY" else ("spin K2 -25" if calm else "wait 1") if l == "PRE" else l) for l in FXLINE]
+    out, n = [], 0
+    for l in FXLINE:
+        if l == "KEY":                                 # (Fill, Bell, Pick slide klingen angetippt nur einmal: hier halten)
+            n += 1; l = "wait 90" if key is None else f"key {key} {'down' if n == 1 else 'up'}" if key in ONCE_KEYS else f"tapkey {key}"
+        elif l == "PRE": l = "spin K2 -25" if calm else "wait 1"
+        out.append(l)
+    return out
 ctrl_d, _ = run("fx_ctrl", fxl(None, False))
 c = load(f"{ctrl_d}/a.wav")
 calm_d, _ = run("fx_ctrl_calm", fxl(None, True))

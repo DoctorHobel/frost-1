@@ -109,14 +109,21 @@ void en_set(int p, int v);
 int en_get(int p);
 void en_play(int on);                          /* spielt / ruht (Hall klingt aus) */
 void en_new_song(uint32_t seed);               /* ein neuer Song (seed 0: gewürfelt) in der Songform von heute */
-#define EN_FORM_NOW 1                          /* die Songform: 0 bis 0.8, 1 seit 0.9 (je Stil); Favoriten merken sie */
+/* die Songform: 0 bis 0.8, 1 seit 0.9 (Aufbau je Stil), 2 seit 1.0 (derselbe Aufbau; Auto-FX auf der Eins, in Nightwatch
+ * keine stummen Schlagzeug-Effekte). Favoriten merken sie und klingen wie an dem Tag, an dem sie gespeichert wurden. */
+#define EN_FORM_NOW 2
 void en_new_song_form(uint32_t seed, int form); /* ein Song in einer bestimmten Songform (alte Favoriten: 0) */
+void en_new_song_key(uint32_t seed, int form, int key_off);   /* dazu die Tonart der Reise (Halbtöne über P_ROOT) */
+void en_entropy(uint32_t t);                   /* ein Zeitpunkt von außen (Tastendruck): würfelt die nächsten Songs */
 void en_next_part(void);                       /* der nächste Teil, am Taktende */
 void en_part_req(int part);                    /* Arrangeur: dieser Teil als nächstes, am Taktende */
 void en_bann(int on);                          /* Bann: der Teil, der spielt, wiederholt sich endlos */
 void en_key(int note, int on);                 /* eine Taste (MIDI-Note der Taste) gedrückt / losgelassen */
 void en_keys_off(void);
-void en_fx(int i, int on);                     /* Effekt i an (1) / aus (0) */
+void en_fx(int i, int on);                     /* Effekt i an (1) / aus (0) / einmal (2: läuft zu Ende, dann von selbst aus) */
+int en_fx_once(int i);                         /* 1: ein Effekt, der beim Antippen einmal klingt (Fill, Bell, Pick slide) */
+int en_fx_silent(int i);                       /* 1: der Effekt spielt nur Schlagzeug, und dessen Regler steht auf 0 */
+int en_rage_step(int v);                       /* Frenzy: die Stufe 0..4 zu einem Wert 0..100 */
 void en_fx_off(void);
 void en_vocals(int on);                       /* Vocal-Ebene (Demo): Whisper singt in den Hauptteilen */
 void en_out(int headphones);                   /* 0 Lautsprecher, 1 Kopfhörer */
@@ -176,7 +183,8 @@ typedef struct {
     uint16_t sw_count;                         /* Wechsel seit dem Start (die Oberfläche übernimmt die Werte) */
     uint8_t el_i;                              /* v2: der Riff-Durchlauf im Teil (Phrase: A A A B ...) */
     uint8_t part_int[16], part_trans[16];      /* v2: Intensität 1..5 und Übergang am Ende je Teil */
-    uint8_t form;                              /* die Songform des Songs (EN_FORM_NOW oder 0: wie bis 0.8) */
+    uint8_t form;                              /* die Songform des Songs (EN_FORM_NOW oder älter) */
+    uint8_t cs_chaos, cs_lead, cs_fills;       /* die Werte, mit denen der Song gebaut ist (die Regler wirken ab dem nächsten) */
 } en_state_t;
 extern volatile en_state_t en_st;
 

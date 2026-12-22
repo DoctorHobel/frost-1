@@ -52,8 +52,12 @@ ex.web_buttons(1 << 8); run(0.1); ex.web_buttons(0); run(0.3);   // ARP: Spielen
 ex.web_keys(1 << 11); run(2); ex.web_keys(0); run(1);           // E4 halten
 shot("emu_play");
 tap(0); run(0.3);                               // FX
-ex.web_keys(1 << 22); run(1.5); ex.web_keys(0); run(1);           // Schrei
+const fbsum = () => { const f = new Uint16Array(mem.buffer, ex.web_fb(), 240 * 240); let h = 0; for (let i = 240 * 145; i < 240 * 168; i++) h += f[i] !== 0; return h; };
+const fx0 = fbsum();
+ex.web_keys(1 << 17); run(1.5);                 // A#4 halten: Monk choir (bis 0.9.2 stand hier eine freie Taste)
+check(fbsum() !== fx0, "der Effekt steht mit Namen auf der Seite");
 shot("emu_fx");
+ex.web_keys(0); run(1);
 tap(7); run(0.5);                               // SAVE
 check(ex.web_store_writes() > 0, "gespeichert");
 console.log(fails ? `emu: ${fails} FAILED` : "emu: ok");

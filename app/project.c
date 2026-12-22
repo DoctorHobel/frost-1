@@ -185,6 +185,12 @@ static int project_from_v6(const project_v6_t *o)
     return old_ok();
 }
 
+static void prog_fix(void)               /* eine Akkordfolge, die der Stil nicht hat (bis 0.9.2 möglich): Auto */
+{
+    int s;
+    if (proj.par[P_PROG] > en_prog_count(proj.par[P_STYLE])) proj.par[P_PROG] = 0;
+    for (s = 0; s < EN_NSTYLES; s++) if (proj.slot[s][P_PROG] > en_prog_count(s)) proj.slot[s][P_PROG] = 0;
+}
 int project_load(void)
 {
     static union { project_t now; project_v1_t v1; project_v2_t v2; project_v3_t v3; project_v4_t v4; project_v6_t v6; } buf;
@@ -202,6 +208,7 @@ int project_load(void)
         riffs_store.magic != RIFFS_MAGIC)
         riffs_defaults();
     for (i = 0; i < EN_NOWN; i++) en_own[i] = riffs_store.own[i];
+    prog_fix();
     if (!EN_STYLE_ON(proj.par[P_STYLE] % EN_NSTYLES)) project_style(ST_RAW);   /* ein abgeschalteter Stil (War) im Speicher: Raw */
     return rc;
 }
@@ -217,7 +224,7 @@ int project_save(void)
 int riffs_save(void)
 {
     int i;
-    for (i = 0; i < EN_NOWN; i++) riffs_store.own[i] = en_own[i];
+    for (i = 0; i < EN_NOWN - 1; i++) riffs_store.own[i] = en_own[i];   /* (der letzte Platz gehört den Favoriten: fav_put) */
     return plat_store_save(OBJ_RIFFS, &riffs_store, sizeof riffs_store);
 }
 
@@ -255,4 +262,25 @@ void project_style_reset(void)
     en_style_recipe(st, r);
     for (p = 0; p < P_NPARAMS; p++) if (!global_par(p)) proj.par[p] = r[p];
     project_apply();
+}
+
+/* die Werte zu den Favoriten: im letzten Riff-Platz, das Speicherformat bleibt 7 */
+uint8_t song_tag(uint32_t seed, int style) { return (uint8_t)(((seed * 2654435761u) >> 24 ^ (uint32_t)style * 37u) | 1u); }
+void fav_get(int slot, song_t *s)
+{
+    const fav_bank_t *b = (const fav_bank_t *)&riffs_store.own[EN_NOWN - 1];
+    s->f = riffs_store.fav[slot];
+    s->x = b->e[slot];
+    if (b->mark != FAV_BANK_MARK || s->x.tag != song_tag(s->f.seed, s->f.style)) s->x.tag = 0;
+}
+void fav_put(int slot, const song_t *s)
+{
+    fav_bank_t *b = (fav_bank_t *)&riffs_store.own[EN_NOWN - 1];
+    unsigned k;
+    if (b->mark != FAV_BANK_MARK) {
+        for (k = 0; k < sizeof(en_riff_t); k++) ((uint8_t *)b)[k] = 0;
+        b->mark = FAV_BANK_MARK; b->ver = 1;
+    }
+    riffs_store.fav[slot] = s->f;
+    b->e[slot] = s->x;
 }

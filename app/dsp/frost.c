@@ -56,7 +56,7 @@ int en_scale_toggle(uint16_t mask, int pc, uint16_t *out)
 }
 const char *const EN_PART_NAME[PT_N] = {"Intro", "Riff A", "Riff B", "Riff C", "Bridge", "Climax", "Outro"};
 const char *const EN_PART_SHORT[PT_N] = {"IN", "A", "B", "C", "BR", "CL", "OUT"};
-const char *const EN_FEEL_NAME[FE_N] = {"SILENCE", "BLAST", "SKANK", "D-BEAT", "DOUBLE", "HALFTIME", "MID"};
+const char *const EN_FEEL_NAME[FE_N] = {"NO DRUMS", "BLAST", "SKANK", "D-BEAT", "DOUBLE", "HALFTIME", "MID"};
 
 enum {
     FX_BLAST, FX_HALF, FX_RAGE, FX_FEEDBACK, FX_SLIDE, FX_DIVE, FX_DISSO, FX_HARM, FX_MUTE,
@@ -209,6 +209,8 @@ static volatile uint32_t cmd_ring[NCMD];
 static volatile uint32_t cmd_w, cmd_r;
 static volatile uint32_t new_seed;
 static volatile uint8_t new_form_req = EN_FORM_NOW;   /* die Songform des nächsten Songs (0.9: alte Favoriten 0) */
+static volatile uint8_t new_key_req;                  /* und seine Tonart: Halbtöne über P_ROOT (1.0: Favoriten merken sie) */
+static volatile uint32_t entropy;                     /* Zeitpunkte von Tastendrücken (1.0) */
 static void post(uint32_t c, uint32_t a, uint32_t b)
 {
     uint32_t w = cmd_w;
@@ -228,7 +230,22 @@ void en_set(int p, int v)
 int en_get(int p) { return p >= 0 && p < P_NPARAMS ? par_ui[p] : 0; }
 void en_play(int on) { post(C_PLAY, (uint32_t)on, 0); }
 void en_new_song(uint32_t seed) { en_new_song_form(seed, EN_FORM_NOW); }
-void en_new_song_form(uint32_t seed, int form) { new_seed = seed; new_form_req = (uint8_t)form; post(C_NEW, 0, 0); }
+void en_new_song_form(uint32_t seed, int form) { en_new_song_key(seed, form, 0); }
+void en_new_song_key(uint32_t seed, int form, int key_off)
+{
+    new_seed = seed; new_form_req = (uint8_t)form; new_key_req = (uint8_t)(((key_off % 12) + 12) % 12);
+    post(C_NEW, 0, 0);
+}
+#if defined(EN_HOST) || defined(PLAT_HOST)
+int en_entropy_off;                              /* Tests: immer dieselbe Songfolge (Klangvergleiche) */
+#endif
+void en_entropy(uint32_t t)
+{
+#if defined(EN_HOST) || defined(PLAT_HOST)
+    if (en_entropy_off) return;
+#endif
+    entropy = (entropy ^ t) * 2654435761u + 0x9E3779B9u;
+}
 void en_next_part(void) { post(C_NEXT, 0, 0); }
 void en_part_req(int part) { post(C_PREQ, (uint32_t)part, 0); }
 void en_bann(int on) { post(C_BANN, (uint32_t)on, 0); }
@@ -597,7 +614,7 @@ static inline float tom_tick(void)
 }
 
 /* ================================================================== Bass */
-typedef struct { float ph, f, amp, fenv, adec, fdec, click; int cnt; bq_t lp, lp2, hp; } bass_t;
+typedef struct { float ph, f, amp, fenv, adec, fdec, click; uint32_t cnt; bq_t lp, lp2, hp; } bass_t;
 static bass_t bass;
 static void bass_trig(float midi, int ring)
 {
@@ -705,7 +722,8 @@ typedef struct {
     float ph, f0, fcur, bend, btgt, bspeed, amp, tgt, env, envt, sh, rough, rought, lfo, pe, pdk;
     float fv[4], ft[4], cons, cgap, ccut, r;
     bq_t f[4], hp, lp, cf;
-    int cnt, step, left, syl, pat, last, ctype, dw;
+    uint32_t cnt;                        /* (ohne Vorzeichen: läuft nach 27 Stunden sauber um) */
+    int step, left, syl, pat, last, ctype, dw;
     /* Sprechen (Flüstern): Lautfolge, Laut jetzt, Ticks (je 32 Samples) bis zum nächsten Schritt */
     uint8_t seq[64];
     int speak, si, sleft, str, s2at, s2code, s2glide, s2tr;
@@ -796,8 +814,10 @@ static inline float vox_tick(void)
     {
         float d = 480.0f + 90.0f * sin_t(vox.lfo), rp = (float)vox.dw - d;
         if (rp < 0.0f) rp += (float)VDL;
-        int i0 = (int)rp, i1 = (i0 + 1) & (VDL - 1);
+        int i0 = (int)rp;
         float fr = rp - (float)i0;
+        i0 &= VDL - 1;                                    /* (rp kann durch Rundung genau VDL sein: bis 0.9.2 ein Lesen daneben) */
+        int i1 = (i0 + 1) & (VDL - 1);
         vox.r = 0.35f * y + 0.8f * (vox_dl[i0] + (vox_dl[i1] - vox_dl[i0]) * fr);
     }
     vox.dw = (vox.dw + 1) & (VDL - 1);
@@ -806,7 +826,7 @@ static inline float vox_tick(void)
 /* Mönchschor: je Akkordton zwei Stimmen (links, rechts), leicht verstimmt und frei schwankend, durch die Formanten eines
  * dunklen Vokals (o, u, a), der mit den Akkorden langsam wechselt; dazu etwas Atem. Formanten auf der Mitte (F1..F3),
  * die Seite nur durch F1 (die Breite kommt aus der Verstimmung). */
-typedef struct { float ph[8], inc[8], f[4], dt[8], dv[8], dvt[8], amp, tgt, fv[3], ft[3]; bq_t fm[3], fs; int cnt; float r; } choir_t;
+typedef struct { float ph[8], inc[8], f[4], dt[8], dv[8], dvt[8], amp, tgt, fv[3], ft[3]; bq_t fm[3], fs; uint32_t cnt; float r; } choir_t;
 static choir_t choir;
 static const float CHV[3][3] = {{570, 840, 2410}, {340, 760, 2300}, {650, 1000, 2500}};     /* o, u, dunkles a */
 static void choir_filters(void)
@@ -825,7 +845,7 @@ static inline float choir_tick(void)
     if ((choir.cnt++ & 63) == 0) {                        /* jede Stimme schwankt für sich, der Vokal gleitet */
         int k, mv = 0;
         for (i = 0; i < 8; i++) {
-            if ((choir.cnt & 4095) == 1 + i * 8 || choir.dvt[i] == 0.0f) choir.dvt[i] = 0.004f * vnoise() + 1e-6f;
+            if ((choir.cnt & 4095) == 1u + (uint32_t)i * 8u || choir.dvt[i] == 0.0f) choir.dvt[i] = 0.004f * vnoise() + 1e-6f;
             choir.dv[i] += (choir.dvt[i] - choir.dv[i]) * 0.01f;
             choir.inc[i] = choir.f[i & 3] * (1.0f + choir.dt[i] + choir.dv[i]) * (1.0f / SR);
         }
@@ -1016,15 +1036,16 @@ static const uint8_t METER_W[EN_NSTYLES][4] = {{10, 0, 0, 0}, {3, 1, 6, 0}, {3, 
                                                {7, 0, 3, 0}, {3, 2, 0, 5}, {10, 0, 0, 0}, {4, 4, 2, 0}};
 
 static uint16_t cur_mask = 0x5AB;        /* die Skala, mit der die Riffs gebaut sind (neu ab dem nächsten Teil) */
+static int min_built = 1;                /* der Moll-Zwang, mit dem sie gebaut sind (1.0: wechselt mit ihnen, nicht davor) */
 static int in_scale(int r) { r %= 12; if (r < 0) r += 12; return (cur_mask >> r) & 1u; }
 static int third_of(int r)               /* 3 Moll, 4 Dur, 0 keine Terz in der Skala: Powerchord */
 {
-    if (par[P_MINOR]) return 3;
+    if (min_built) return 3;
     return in_scale(r + 3) ? 3 : in_scale(r + 4) ? 4 : 0;
 }
 static int fifth_of(int r)
 {
-    if (par[P_MINOR]) return 7;
+    if (min_built) return 7;
     return in_scale(r + 7) ? 7 : in_scale(r + 6) ? 6 : 7;        /* vermindert, wo die Skala es will (ii°, vii°) */
 }
 int en_chord_quality(int rel)             /* 0 Moll, 1 Dur, 2 vermindert, 3 Powerchord: wie die Engine den Akkord spielt */
@@ -1138,8 +1159,8 @@ static void v2_ct_init(void)             /* (einmal je Song, nach der Skala; Mol
     if (!v2_pct[1]) for (i = 0; i < 144; i++) v2_pct[i] = (uint8_t)(i % 12);   /* (-48 = 0 mod 12) */
     for (r = 0; r < 12; r++) v2_sc[r] = (uint8_t)(cur_mask >> r & 1u);
     for (r = 0; r < 12; r++) {                               /* (wie third_of / fifth_of, mit der Tabelle) */
-        int th = par[P_MINOR] ? 3 : v2_sc[v2_pct[r + 51]] ? 3 : v2_sc[v2_pct[r + 52]] ? 4 : 0;
-        int fi = par[P_MINOR] ? 7 : v2_sc[v2_pct[r + 55]] ? 7 : v2_sc[v2_pct[r + 54]] ? 6 : 7;
+        int th = min_built ? 3 : v2_sc[v2_pct[r + 51]] ? 3 : v2_sc[v2_pct[r + 52]] ? 4 : 0;
+        int fi = min_built ? 7 : v2_sc[v2_pct[r + 55]] ? 7 : v2_sc[v2_pct[r + 54]] ? 6 : 7;
         uint16_t m = (uint16_t)(1u | (th ? 1u << th : 0u) | 1u << fi);
         v2_th[r] = (uint8_t)th; v2_fi[r] = (uint8_t)fi;
         v2_ctm[r] = m;
@@ -1830,17 +1851,21 @@ static void form_v09(uint32_t seed, int st)
     }
 }
 
+/* Chaos, Lead und Fills formen den Aufbau. Ein Song behält die Werte, mit denen er gebaut wurde (1.0): Regler wirken ab dem
+ * nächsten Song, und ein Umbau mittendrin (Skala, Folge, Moll) ändert den Aufbau nicht mit. */
+static int cs_chaos, cs_lead, cs_fills, cs_hold;
 static void compose_v2(uint32_t seed)
 {
     const style_tab_t *T = &STAB[st_now()];
-    float lead = (float)par[P_LEAD] * 0.01f, chaos = (float)par[P_CHAOS] * 0.01f;
+    if (!cs_hold) { cs_chaos = par[P_CHAOS]; cs_lead = par[P_LEAD]; cs_fills = par[P_FILLS]; }
+    float lead = (float)cs_lead * 0.01f, chaos = (float)cs_chaos * 0.01f;
     hplan_t *H = v2_H;
     int8_t ker[4], rel[4];
     int nspec = 0, i, k, m, m2, kn, ig, f = par[P_PROG], st = st_now();
     srng = seed ? seed : 1u;                                    /* (derselbe Seed, derselbe Song) */
     for (i = 0; i < 4; i++) xr(&srng);
     cur_mask = en_scale_mask(par[P_SCALE]);
-    prog_built = par[P_PROG];
+    prog_built = par[P_PROG]; min_built = par[P_MINOR] != 0;
     v2_ct_init();
     m = meter_pick(); m2 = crand() < 0.3f + 0.4f * chaos ? meter_pick() : m;
     /* Struktur: Formvorlage, Intro, EINE Kernfolge, die verwandte Folge, die Pläne der vier Riffs */
@@ -1857,7 +1882,7 @@ static void compose_v2(uint32_t seed)
         int r = wpick(T->rel_w, 3), ok = 1;
         for (i = 0; i < 4; i++) rel[i] = ker[i];
         if (r < 2) {                                            /* eine Quarte oder kleine Terz höher */
-            for (i = 0; i < kn; i++) { rel[i] = (int8_t)pc12(ker[i] + (r == 0 ? 5 : 3)); if (!par[P_MINOR] && !insc(rel[i])) ok = 0; }
+            for (i = 0; i < kn; i++) { rel[i] = (int8_t)pc12(ker[i] + (r == 0 ? 5 : 3)); if (!min_built && !insc(rel[i])) ok = 0; }
             if (!ok) { r = 2; for (i = 0; i < 4; i++) rel[i] = ker[i]; }   /* (ohne Moll-Zwang: Akkorde außerhalb der Skala klängen vermindert) */
         }
         if (r == 2) {                                           /* zwei Akkorde getauscht */
@@ -1934,7 +1959,7 @@ static void compose_v2(uint32_t seed)
         blastrun = p->feel == FE_BLAST ? blastrun + p->bars : 0;
         for (t = 0; t < TR_N; t++) {
             int v = T->trans_w[t] * TR_AFF[cls][t];
-            if (t == TR_FILL1 || t == TR_FILLH || t == TR_ROLL) v = v * (par[P_FILLS] + 10) / 60;
+            if (t == TR_FILL1 || t == TR_FILLH || t == TR_ROLL) v = v * (cs_fills + 10) / 60;
             if ((t == TR_STOP || t == TR_HALF) && p->feel == FE_NONE) v = 0;     /* ohne Drums: nichts zu stoppen */
             if (t == TR_STOP && q) {
                 if (q->type == PT_CLIMAX || q->riff == p->riff) v = 0;
@@ -2054,6 +2079,7 @@ static float choir_auto;                 /* Chor von selbst (Symph, Nachtwache, 
 static uint32_t seed_now = 666u;
 static int playing, bann, part_req = -1, next_req;
 static int stop_pending;                 /* STOP: der Takt wird zu Ende gespielt, auf der Eins der Schluss */
+static int resume_hit;                   /* PLAY nach STOP: die nächste Eins bekommt Kick und Crash (1.0) */
 static int headphones = 0;                /* bis die Buchse gelesen ist: Lautsprecher (der leise, sichere Weg) */
 static float play_fade = 1.0f;
 
@@ -2329,11 +2355,15 @@ static int riff_ix(int step)             /* der Schritt im Riff (die Riffs zähl
 }
 
 /* Raserei: die Stufe 0..4 (0 Stille, 1 ruhig, 2 wie der Song, 3 heftiger, 4 Raserei) */
+int en_rage_step(int v)
+{
+    float r = (float)v * 0.01f;
+    return r < 0.12f ? 0 : r < 0.32f ? 1 : r < 0.68f ? 2 : r < 0.88f ? 3 : 4;
+}
 static int rage_level(void)
 {
-    float r = (float)par[P_RAGE] * 0.01f;
-    en_st.rage_now = r;
-    return r < 0.12f ? 0 : r < 0.32f ? 1 : r < 0.68f ? 2 : r < 0.88f ? 3 : 4;
+    en_st.rage_now = (float)par[P_RAGE] * 0.01f;
+    return en_rage_step(par[P_RAGE]);
 }
 static int feel_now(void)
 {
@@ -2599,7 +2629,7 @@ static void drums_step(int s, int feel, int last_bar)
     const drow_t *d = &DROWS[m][(unsigned)feel % FE_N];
     int kk = d->k >> s & 1u, ss = d->s >> s & 1u, cc = d->c >> s & 1u;
     int rid = feel == FE_BLAST || feel == FE_DOUBLE || feel == FE_HALF || feel == FE_SKANK, hush = 0;
-    if (last_bar) {                                 /* die Übergänge im letzten Takt des Teils */
+    if (last_bar && !(rage_level() == 0 && feel == FE_NONE)) {   /* die Übergänge im letzten Takt des Teils (bei Frenzy 0 keine) */
         int tr = cur_part()->trans, bt = beat_len(m), h = bl / 2;
         float up = (float)s / (float)(bl > 1 ? bl - 1 : 1);
         switch (tr) {
@@ -2650,6 +2680,9 @@ static void drums_step(int s, int feel, int last_bar)
  * bleibt unberührt: Seed, Stil, Titel und Whisper-Zeilen gehören fest zusammen. */
 static void fx_set(int i, int on);
 static int auto_fx_pend = -1;                             /* eine Stimme wartet auf ihren Teil und die Eins */
+static int auto_fx_beat = -1;                             /* (Songform 2) ein Effekt wartet auf die nächste Eins */
+static uint32_t fx_once_on;                               /* angetippte Einmal-Effekte: enden von selbst (1.0) */
+static int fx_once_bars;                                  /* Fill: so viele Einsen bis zum Ende */
 #define TL_N 12
 static uint32_t tl_hash[TL_N]; static uint8_t tl_i;
 static uint32_t title_hash(uint32_t seed, int st)
@@ -2659,14 +2692,26 @@ static uint32_t title_hash(uint32_t seed, int st)
     for (i = 0; t[i]; i++) h = (h ^ (uint8_t)t[i]) * 16777619u;
     return h | 1u;
 }
+static int title_twice(uint32_t seed, int st)             /* ein Wort zweimal ("Moon of Moon", "Under the Moonless Moon") */
+{
+    char t[40]; int i, j, k;
+    en_title(seed, st, t, (int)sizeof t);
+    for (i = 0; t[i]; i++) if (i == 0 || t[i - 1] == ' ')
+        for (j = i + 4; t[j]; j++) if (t[j - 1] == ' ') {
+            for (k = 0; t[i + k] == t[j + k] && t[j + k] && t[j + k] != ' '; k++) ;
+            if (k >= 4 && (!t[j + k] || t[j + k] == ' ')) return 1;
+        }
+    return 0;
+}
 static uint32_t new_seed_pick(void)
 {
     int tries, k, st = par[P_STYLE] % EN_NSTYLES;
+    if (entropy) { rng_a ^= entropy; entropy = 0; if (!rng_a) rng_a = 0x2545F491u; }   /* (1.0: bis 0.9.2 nach jedem Einschalten dieselbe Folge) */
     uint32_t sd = xr(&rng_a) | 1u;
     for (tries = 0; tries < 16; tries++) {
         uint32_t h = title_hash(sd, st);
         for (k = 0; k < TL_N && tl_hash[k] != h; k++) ;
-        if (k == TL_N) break;
+        if (k == TL_N && !title_twice(sd, st)) break;
         sd = xr(&rng_a) | 1u;
     }
     return sd;
@@ -2679,7 +2724,9 @@ static void song_start(uint32_t seed)
     vox.trng = seed_now * 1664525u + 0x5EEDu;     /* und dieselben Whisper-Zeilen (bis 0.7: abhängig vom Song davor) */
     if (auto_fx_i >= 0) { fx_set(auto_fx_i, 0); auto_fx_i = -1; }   /* nichts vom Song davor läuft weiter (Stimme, Auto-FX) */
     if (fx_on & 1u << FX_WHISPER) fx_set(FX_WHISPER, 0);
-    vox.speak = 0; vox.left = 0; auto_fx_pend = -1; auto_fx_next = 4.0f;
+    vox.speak = 0; vox.left = 0; auto_fx_pend = -1; auto_fx_beat = -1;
+    auto_fx_next = form_ver >= 2 ? 2.5f + 4.5f * (float)((seed_now * 2654435761u) >> 22) * (1.0f / 1024.0f) : 4.0f;   /* (1.0: der erste Effekt nicht immer bei 0:20) */
+    part_req = -1; next_req = 0; bann = 0;        /* ein neuer Song: keine Wünsche und kein LOOP vom Song davor (1.0) */
     en_st.vox_text[0] = 0;                        /* die Zeile des Songs davor verschwindet (bis 0.8 stand sie bis zur ersten neuen) */
     if (!nheld) en_st.keys_own = 0;               /* keine Taste gehalten: der neue Song gehört gleich dem Generator */
     acc_group = (uint8_t)((seed_now * 2654435761u >> 24) % 3u);   /* Akzent-Gruppen des Songs (ohne Zufall: gleiche Songs) */
@@ -2688,6 +2735,7 @@ static void song_start(uint32_t seed)
     blen_now = riff_blen(cur_riff());
     song_no++;
     en_st.seed = seed_now; en_st.song_no = song_no; en_st.form = form_ver;
+    en_st.cs_chaos = (uint8_t)cs_chaos; en_st.cs_lead = (uint8_t)cs_lead; en_st.cs_fills = (uint8_t)cs_fills;
     tl_hash[tl_i] = title_hash(seed_now, par[P_STYLE] % EN_NSTYLES); tl_i = (uint8_t)((tl_i + 1) % TL_N);   /* (auch Favoriten zählen als gehört) */
     int i;
     en_st.nparts = (uint8_t)nparts;
@@ -2707,7 +2755,7 @@ static void song_start(uint32_t seed)
 static void riffs_refresh(void)
 {
     int i;
-    v2_lazy = 1; compose(seed_now); v2_lazy = 0;
+    cs_hold = 1; v2_lazy = 1; compose(seed_now); v2_lazy = 0; cs_hold = 0;
     {                                                      /* die Teile neu aus dem Seed (dieselbe Form; die Phrasen */
         if (part_i >= nparts) part_i = nparts - 1;          /*  verweisen auf die neuen Varianten) */
         en_st.nparts = (uint8_t)nparts;
@@ -2722,7 +2770,7 @@ static void riffs_refresh(void)
 static void song_end(void)
 {
     int j = par[P_JOURNEY];
-    if (j == 0) { part_i = 0; bar_i = 0; return; }        /* Aus: der Song von vorn */
+    if (j == 0) { part_i = 0; bar_i = 0; bann = 0; return; }   /* Aus: der Song von vorn */
     if ((j == 2 && frand() < 0.3f) || (j == 3 && frand() < 0.75f)) {
         /* Manchmal / Oft: der neue Song in einer verwandten Tonart (Grundtonart, Quarte, Quinte, kleine Terz, Ganzton tiefer);
          * der Stil wechselt nie */
@@ -2789,24 +2837,41 @@ static void fx_auto(float dt)
         }
         return;
     }
-    if (a <= 0.0f || !playing) return;
+    if (a <= 0.0f || !playing) { auto_fx_beat = -1; return; }
+    if (auto_fx_beat >= 0) return;
     auto_fx_next -= dt * a;
     if (auto_fx_next > 0.0f) return;
     auto_fx_next = 6.0f + 20.0f * frand();
     const uint8_t *L = par[P_POOL] == 1 ? FX_AUTO_BAND : par[P_POOL] == 2 ? FX_AUTO_SOUND : FX_AUTO;
     int nl = par[P_POOL] == 1 ? (int)sizeof FX_AUTO_BAND : par[P_POOL] == 2 ? (int)sizeof FX_AUTO_SOUND : (int)sizeof FX_AUTO;
-    int i = L[(int)(frand() * (float)nl) % nl];
+    int i = L[(int)(frand() * (float)nl) % nl], tries;
+    if (form_ver >= 2) for (tries = 0; tries < 8 && en_fx_silent(i); tries++) i = L[(int)(frand() * (float)nl) % nl];   /* (Nightwatch: nur, was man hört) */
+    if (form_ver >= 2 && en_fx_silent(i)) return;
     if (fx_on & 1u << i) return;
     if (i == FX_WHISPER && vox.kind) return;
     if (cpu_pct > 80 && i == FX_CHOIR) return;
     if (par[P_VMODE] != 0 && i == FX_WHISPER) return;     /* die Vocal-Ebene ist an: kein zusätzlicher Whisper; aus: Auto-FX darf flüstern (0.9) */
     if (vox_place(i)) { auto_fx_pend = i; auto_fx_wait = 30.0f; return; }   /* Stimmen nur, wo sie im Song hingehören */
+    if (form_ver >= 2 && i != FX_REVERSE) { auto_fx_beat = i; return; }   /* (on_step startet ihn auf der Eins; Reverse endet auf ihr) */
     fx_auto_start(i);
 }
 
+int en_fx_once(int i) { return i == FX_FILL || i == FX_BELL || i == FX_SLIDE; }
+int en_fx_silent(int i)
+{
+    return par[P_DLVL] == 0 && (i == FX_FILL || i == FX_CYMWALL || i == FX_TOMS || i == FX_BLAST || i == FX_HALF);
+}
 static void fx_set(int i, int on)
 {
     if (i < 0 || i >= EN_NFX) return;
+    if (on == 2 && en_fx_once(i)) {                       /* angetippt: einmal, dann von selbst aus */
+        if (!(fx_on & 1u << i)) fx_set(i, 1);
+        if (i == FX_BELL) { fx_on &= ~(1u << i); return; }   /* (der Schlag klingt weiter) */
+        if (i == FX_FILL) fx_once_bars = step_i * 4 >= blen_now * 3 ? 2 : 1;   /* (im letzten Viertel getippt: der Fill kommt im nächsten Takt) */
+        fx_once_on |= 1u << i;
+        return;
+    }
+    fx_once_on &= ~(1u << i);
     if ((i == FX_SCREAM || i == FX_GROWL) && on) return;   /* Scream ist abgeschaltet (19.12.), Growl gestrichen (0.9) */
     if (on) {
         if (cpu_pct > 88 && (i == FX_WHISPER || i == FX_CHOIR)) { en_st.sheds++; return; }
@@ -2851,6 +2916,13 @@ static void do_cmds(void)
         switch (t) {
         case C_PLAY:
             if (a) {                                      /* spielen (ein laufendes Ende wird abgebrochen) */
+                if (!playing && nparts && step_abs >= 0) {   /* weiter nach STOP: der Takt von seiner Eins an, mit Kick und Crash (1.0) */
+                    int i;
+                    if (step_abs <= step_i) { step_abs = -1; bar_i = 0; step_i = 0; step_phase = 0.0f; }   /* (im ersten Takt: der Song von vorn) */
+                    else { step_abs -= step_i + 1; bar_i--; step_i = blen_now - 1; step_phase = 1.0f; }
+                    for (i = 0; i < 3; i++) { gtr[i].next_pick = -1; gtr[i].pick_base = part_start; arp_last[i] = -1; }
+                    bell_last = -1; resume_hit = 1;
+                }
                 playing = 1; stop_pending = 0;
                 if (nparts == 0) song_start(seed_now);
                 sleep_fade = 1.0f; en_st.asleep = 0; sample_n = 0;
@@ -2863,9 +2935,11 @@ static void do_cmds(void)
                 bass.amp = 0.0f;
             }
             break;
-        case C_NEW: key_off = 0; form_ver = new_form_req; song_start(new_seed); break;
-        case C_NEXT: next_req = 1; break;
-        case C_PREQ: part_req = (int)a; break;
+        case C_NEW:
+            key_off = new_key_req; key_home = par[P_ROOT] | par[P_STYLE] << 8;   /* (sonst fiele die Tonart gleich wieder auf die Grundtonart) */
+            form_ver = new_form_req; song_start(new_seed); break;
+        case C_NEXT: next_req = 1; part_req = -1; break;   /* (der letzte Wunsch gilt, 1.0) */
+        case C_PREQ: part_req = (int)a; next_req = 0; break;
         case C_BANN: bann = (int)a; break;
         case C_KEY: {
             int note = (int)a, i, j;
@@ -2888,7 +2962,7 @@ static void do_cmds(void)
         case C_STAGE: if (b < P_NPARAMS) { par_stage[b] = (int16_t)(uint16_t)a; stage_mask[b >> 5] |= 1u << (b & 31); } break;
         case C_SWITCH: sw_armed = 1; en_st.sw_armed = 1; if (!playing && do_switch()) step_abs = -1; break;
         case C_SWCANCEL: { int i; sw_armed = 0; en_st.sw_armed = 0; for (i = 0; i < (int)(sizeof stage_mask / 4); i++) stage_mask[i] = 0; break; }
-        case C_PANIC: { int i; for (i = 0; i < 3; i++) mute_gtr(i, 0.0f); playing = 0; nheld = 0; fx_on = 0; break; }
+        case C_PANIC: { int i; for (i = 0; i < 3; i++) mute_gtr(i, 0.0f); playing = 0; nheld = 0; fx_on = 0; fx_once_on = 0; break; }
         default: break;
         }
     }
@@ -2927,9 +3001,18 @@ static int do_switch(void)                 /* 1: ein neuer Song, 0: nur neue Har
     step_abs = 0;                                          /* (wir sind schon auf der Eins des neuen Songs) */
     return 1;
 }
+/* ein Schlag der Band an einer Grenze (Teil, Durchlauf, Wechsel, Schluss): Crash, dazu vielleicht der Kick. Bei Frenzy 0
+ * schweigt das Schlagzeug ganz (1.0), außer ein Effekt holt es. */
+static int drums_off(void) { return rage_level() == 0 && !(fx_on & (1u << FX_BLAST | 1u << FX_HALF | 1u << FX_RAGE)); }
+static void accent_hit(float cr, int kick)
+{
+    if (par[P_DLVL] > 0 && drums_off()) return;           /* (Drums 0, Nightwatch: ohnehin stumm; das Rauschen bleibt wie bei alten Songs) */
+    crash.env = cr;
+    if (kick) kick_trig(1.0f);
+}
 static void on_step(void)
 {
-    int lo = low_root(), feel, i;
+    int lo = low_root(), feel;
     step_abs++;
     if (step_abs == 0) { step_i = 0; part_start = 0; el_update(); blen_now = riff_blen(cur_riff()); }
     else if (++step_i >= blen_now) {                      /* ein neuer Takt */
@@ -2939,7 +3022,7 @@ static void on_step(void)
             int8_t fin[3];
             int k;
             fin[0] = (int8_t)lo; fin[1] = (int8_t)(lo + 7); fin[2] = (int8_t)(lo + 12 + third_of(0));
-            crash.env = 1.0f; kick_trig(1.0f); snare.na = snare.ta = 0.0f;
+            accent_hit(1.0f, 1); snare.na = snare.ta = 0.0f;
             for (k = 0; k < 2; k++) pick_gtr(k, fin, 1, 0);
             mute_gtr(2, 0.99f);
             bass_trig((float)(lo - 12), 1);
@@ -2949,7 +3032,7 @@ static void on_step(void)
             en_st.feel = FE_NONE;
             return;
         }
-        if (sw_armed && sw_due()) { do_switch(); crash.env = 1.0f; kick_trig(1.0f); }   /* der vorgemerkte Wechsel: auf der Eins */
+        if (sw_armed && sw_due()) { do_switch(); accent_hit(1.0f, 1); }   /* der vorgemerkte Wechsel: auf der Eins */
         if (en_st.keys_own && !nheld) { if (--keys_own_bars <= 0) en_st.keys_own = 0; }
         if (part_req >= 0) {                              /* Arrangeur */
             int k, found = -1;
@@ -2962,20 +3045,22 @@ static void on_step(void)
                 en_st.part_type[found] = parts[found].type; en_st.part_bars[found] = parts[found].bars; en_st.part_feel[found] = parts[found].feel;
             }
             part_i = found; bar_i = 0; part_req = -1;
-            crash.env = 0.9f;
+            accent_hit(0.9f, 0);
         } else if (next_req == 1 || (!bann && bar_i >= cur_part()->bars)) {
             int tr_was = cur_part()->trans;
             next_req = 0;
             bar_i = 0;
             if (++part_i >= nparts) song_end();
             if (cur_part()->link) {                        /* jede Teilgrenze: ein Bogen nur mit dem leisen Crash wie jeder Durchlauf, */
-                if (cur_part()->intens >= 3 && cur_part()->feel != FE_NONE) crash.env = 0.3f + 0.01f * (float)par[P_CYM];
-            } else if (cur_part()->type != PT_INTRO) { crash.env = cur_part()->type == PT_OUTRO ? 0.7f : 1.0f; if (tr_was != TR_DIRECT) kick_trig(1.0f); }   /* sonst Crash (nach dem Übergang mit Kick) */
+                if (cur_part()->intens >= 3 && cur_part()->feel != FE_NONE) accent_hit(0.3f + 0.01f * (float)par[P_CYM], 0);
+            } else if (cur_part()->type != PT_INTRO) accent_hit(cur_part()->type == PT_OUTRO ? 0.7f : 1.0f, tr_was != TR_DIRECT);   /* sonst Crash (nach dem Übergang mit Kick) */
         } else if (bann && bar_i >= cur_part()->bars) {
-            if (cur_part()->trans != TR_DIRECT) { crash.env = 1.0f; kick_trig(1.0f); }
+            if (cur_part()->trans != TR_DIRECT) accent_hit(1.0f, 1);
             bar_i = 0;
-        }
-        if (bar_i == 0 && (en_scale_mask(par[P_SCALE]) != cur_mask || par[P_PROG] != prog_built)) riffs_refresh();   /* Skala oder Folge geändert: neue Riffs ab diesem Teil */
+        } else if (resume_hit && cur_part()->feel != FE_NONE && cur_part()->type != PT_INTRO && cur_part()->type != PT_OUTRO) accent_hit(0.8f, 1);
+        resume_hit = 0;
+        lo = low_root();                                  /* (ein neuer Song oder eine neue Tonart: Fläche, Bass und Glocke ab hier darauf, 1.0) */
+        if (bar_i == 0 && (en_scale_mask(par[P_SCALE]) != cur_mask || par[P_PROG] != prog_built || (par[P_MINOR] != 0) != min_built)) riffs_refresh();   /* Skala, Folge oder Moll geändert: neue Riffs ab diesem Teil */
         if (bar_i == 0) part_start = step_abs;            /* ein neuer Teil (oder der Bann von vorn): das Riff von vorn */
         el_update();
         blen_now = riff_blen(cur_riff());
@@ -2988,7 +3073,12 @@ static void on_step(void)
             const riff_t *B = &riffs[cur_part()->el[0] % R_N];
             int eb = B->bars < 4 ? 4 : B->bars;
             if (bar_i && B->bars && bar_i % eb == 0 && cur_part()->intens >= 3 && cur_part()->feel != FE_NONE)
-                crash.env = 0.3f + 0.01f * (float)par[P_CYM];
+                accent_hit(0.3f + 0.01f * (float)par[P_CYM], 0);
+        }
+        if (fx_once_on & 1u << FX_FILL && --fx_once_bars <= 0) fx_set(FX_FILL, 0);   /* angetippt: ein Fill, dann aus */
+        if (auto_fx_beat >= 0) {                          /* (Songform 2) Auto-FX beginnt auf der Eins */
+            int i2 = auto_fx_beat; auto_fx_beat = -1;
+            if (pool_ok(i2) && !(fx_on & 1u << i2)) fx_auto_start(i2);
         }
         if ((fx_on & 1u << FX_BELL)) { bell_lead = 0; bell_trig((float)(lo + 24)); }
         en_st.lead_on = cur_part()->lead;
@@ -3046,8 +3136,9 @@ static void on_step(void)
         if (R->nch) {                                      /* die Akkorde des Riffs (die Kernfolge), der jetzige */
             int kn = R->kshow ? R->kshow : R->nch, bar = riff_ix(step_abs) / bl, j, acc = 0;
             if (kn > 4) kn = 4;
-            for (k = 0; k < kn; k++) en_st.chord_root[k] = (uint8_t)pc12(R->ch[k]);
             for (j = 0; j < R->nch - 1; j++) { acc += R->cd[j]; if (bar < acc) break; }
+            for (k = 0; k < kn; k++)                       /* (der markierte: der Grundton, der jetzt klingt; am Ende einer Phrase weicht */
+                en_st.chord_root[k] = (uint8_t)pc12(k == j % kn ? R->root[riff_ix(step_abs)] : R->ch[k]);   /*  die Variante von der Folge ab, 1.0) */
             en_st.chord_n = (uint8_t)kn; en_st.chord_i = (uint8_t)(j % kn);
         } else {
         for (k = 0; k < 4; k++) { en_st.chord_root[k] = (uint8_t)((R->root[(k * bl) % (R->bars * bl)] + 120) % 12); c++; }
@@ -3082,7 +3173,7 @@ static void guitars_pick(void)
     int keys = en_st.keys_own && nheld && par[P_KEYS] == KEYS_HOLD;
     int tr = tr_now();                                    /* Übergang im letzten Takt */
     if (cur_riff()->half || cur_part()->hrate) rate *= 0.5f;   /* Variante mit halbem Rhythmus; 0.9: Riff B mit eigener Rhythmik (Raw) */
-    if (keys) { rate = (float)(0.5f * (float)(1 << (par[P_KRATE] & 3))); if ((par[P_KRATE] & 3) == 2) rate = 1.5f; ring = 0; }
+    if (keys) { static const float KR[4] = {0.5f, 1.0f, 1.5f, 2.0f}; rate = KR[par[P_KRATE] & 3]; ring = 0; }   /* Anschläge je 16tel (bis 0.9.2: 32nd doppelt so schnell) */
     (void)sps;
     for (k = 0; k < 3; k++) {
         gtr_t *g = &gtr[k];
@@ -3321,7 +3412,7 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     if ((par[P_ROOT] | par[P_STYLE] << 8) != key_home) { key_home = par[P_ROOT] | par[P_STYLE] << 8; key_off = 0; }   /* Tonart oder Stil von Hand: die Reise beginnt in der Grundtonart */
     en_st.key_off = (uint8_t)key_off;
     if (sw_armed && !playing && do_switch()) step_abs = -1;     /* (nach einem STOP: sofort) */
-    if (!playing && par[P_PROG] != prog_built) riffs_refresh();   /* Folge im Stopp gewählt: die Riffs gleich neu */
+    if (!playing && par[P_STYLE] % EN_NSTYLES == en_st.song_style && (par[P_PROG] != prog_built || (par[P_MINOR] != 0) != min_built)) riffs_refresh();   /* Folge oder Moll im Stopp gewählt: die Riffs gleich neu (nicht nach einer Stilwahl: da kommt gleich ein neuer Song) */
     v2_work_one();                                                /* ein Bauschritt je Block (Riffs, Varianten) */
     if (!playing && play_fade <= 0.0f) {                 /* Ruhe: nichts klingt, nichts wird gerechnet */
         if (!idle) { idle = 1; silence_all(); }
@@ -3387,6 +3478,7 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     for (k = 0; k < EN_NFX; k++) if (fx_on & 1u << k) fx_t[k] += dt;
     if (vox.kind && !(fx_on & 1u << vox.kind)) { vox.kind = 0; vox.tgt = 0.0f; }   /* nie ohne ihren Effekt */
     if (!(fx_on & 1u << FX_CHOIR)) choir.tgt = playing ? choir_auto : 0.0f;   /* ohne Effekt nur der Chor des Stils */
+    if (fx_once_on & 1u << FX_SLIDE && fx_t[FX_SLIDE] > 1.6f) fx_set(FX_SLIDE, 0);   /* angetippt: ein Slide, dann aus */
     fx_auto(dt);
     {                                                     /* Vocal-Ebene: in den Hauptteilen an (auf der Eins), sonst nach der Zeile aus */
         int was = vox_layer;
@@ -3408,11 +3500,19 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     float revs = (float)par[P_REV] * 0.01f;
     float fxl = (float)par[P_FXLVL] * 0.01f, voxl = (float)par[P_VOX] * 0.01f * 0.7f;   /* (Vocals unabhängig vom FX-Pegel; 0,7 = bisheriger Pegel bei FX 70) */
     float fxrev = (float)par[P_FXREV] * 0.01f;
+    /* der Chor nach dem Effekt: nicht lauter als mit ihm (bei leisem FX-Regler sprang er beim Loslassen auf den Pegel des
+     * Stilchors, 1.0); trägt der Stil einen eigenen Chor, gleitet er in etwa 1 s dorthin. Ab FX 46 ändert sich nichts. */
+    static float ch_rel = 1.1f;
+    if (fx_on & 1u << FX_CHOIR) ch_rel = 2.4f * fxl < 1.1f ? 2.4f * fxl : 1.1f;
+    else if (ch_rel < 1.1f) {
+        if (choir.amp < 1e-4f) ch_rel = 1.1f;
+        else if (playing && choir_auto > 0.0f) { ch_rel += dt * 1.1f; if (ch_rel > 1.1f) ch_rel = 1.1f; }
+    }
     float ceiling = speaker ? 0.5f : 0.95f;
     float gain = (float)gain_q12 * (1.0f / 4096.0f) * 8300000.0f;
     float ogain = gain * (par[P_OUTLVL] == 2 ? 0.25119f : par[P_OUTLVL] == 1 ? 0.50119f : 1.0f);
     float qstep = kv > 0.05f ? fm_exp2f(-(16.0f - 7.0f * kv)) * 2.0f : 0.0f;
-    float sat_dr = 1.0f + 2.0f * (kv - 0.5f), sat_inv = 1.0f / sat_dr;     /* (die Divisionen einmal je Block) */
+    float sat_dr = 1.0f + 2.0f * (kv - 0.5f), sat_inv = kv > 0.5f ? 1.0f / sat_dr : 1.0f;   /* (einmal je Block; nur über KVLT 50 gebraucht, bei 0 wäre es 1/0) */
     float lvl_acc = en_st.out_level;
     kick_tune = (float)par[P_KTUNE];
     float qinv = qstep > 0.0f ? 1.0f / qstep : 0.0f;
@@ -3432,6 +3532,9 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
     if (par[P_SLEEP] && playing) {
         float lim = (float)par[P_SLEEP] * 30.0f * 60.0f;
         if ((float)sample_n / SR > lim) { sleep_fade *= fm_exp2f(-dt * 0.1f); if (sleep_fade < 0.001f) { playing = 0; en_st.asleep = 1; } }
+        else if (sleep_fade < 1.0f) { sleep_fade += dt * 0.5f; if (sleep_fade > 1.0f) sleep_fade = 1.0f; }
+    } else if (playing && sleep_fade < 1.0f) {            /* Sleep beim Ausblenden abgeschaltet oder verlängert: in 2 s zurück (1.0) */
+        sleep_fade += dt * 0.5f; if (sleep_fade > 1.0f) sleep_fade = 1.0f;
     }
     float *bL = pL[cb], *bR = pR[cb], *bS = pS[cb], *bG = pG[cb];
     for (i = 0; i < n; i++) {
@@ -3474,7 +3577,7 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
         float bs = bass_tick() * blvl;
         float pa = pad_tick() * 0.6f * gg, wi = wind_tick() * 0.7f;
         float bl = bell_tick() * 0.7f * (bell_lead ? bell_lk : fxl), vx = vox_tick() * voxl, vxr = vox.r * voxl;
-        float chg = (fx_on & 1u << FX_CHOIR) ? 2.4f * fxl : 1.1f, ch = choir_tick() * chg, chr = choir.r * chg;
+        float chg = (fx_on & 1u << FX_CHOIR) ? 2.4f * fxl : ch_rel, ch = choir_tick() * chg, chr = choir.r * chg;
         float dr = (kk * 0.55f + sn * 0.42f + rd + ht + tm) * drums_g;
 #if defined(EN_HOST) || defined(PLAT_HOST)
         if (en_solo_off) { dr *= SOLO_K(1); cr *= SOLO_K(1); sn *= SOLO_K(1); tm *= SOLO_K(1); bs *= SOLO_K(2); pa *= SOLO_K(4); wi *= SOLO_K(4);
@@ -3485,6 +3588,7 @@ static void render_blk(int32_t *out, uint32_t n, uint32_t gain_q12)
             a = fm_fabsf(dr + cr * 0.5f * drums_g); if (a > mp[0]) mp[0] = a;
             a = fm_fabsf(bs); if (a > mp[1]) mp[1] = a;
             a = fm_fabsf(vx); if (a > mp[5]) mp[5] = a;
+            if (bell_lead) { a = fm_fabsf(bl); if (a > mp[4]) mp[4] = a; }   /* (Nightwatch: die Glocke ist die Lead, 1.0) */
             {                                             /* (bis 20.12.: ATMO mit Wind, FX nur die Glocke) */
                 int chfx = (fx_on & 1u << FX_CHOIR) != 0;
                 a = fm_fabsf(pa + (chfx ? 0.0f : ch)); if (a > mp[6]) mp[6] = a;

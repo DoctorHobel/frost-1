@@ -15,7 +15,7 @@
 #ifdef APP_VERSION
 #define FR_VERSION APP_VERSION
 #else
-#define FR_VERSION "0.2-DEV"
+#define FR_VERSION "1.0-DEV"
 #endif
 
 /* der Speicher: die Einstellungen, die Kalibrierung des Panels (der Plattform), die eigenen Riffs und Favoriten */
@@ -44,9 +44,16 @@ typedef struct {
 } fav_t;
 typedef struct {
     uint32_t magic;
-    en_riff_t own[EN_NOWN];
+    en_riff_t own[EN_NOWN];              /* 0..6: Riffs des entfernten Rekorders, unverändert; 7: fav_bank_t (seit 1.0) */
     fav_t fav[NFAV];
 } riffs_t;
+/* Was einen Song außer Seed, Stil und Songform bestimmt (1.0): die Werte, mit denen er gebaut ist, und seine Tonart. Ein
+ * Favorit bringt sie beim Laden mit; tag passt zu Seed und Stil (0 oder falsch: ein Favorit bis 0.9.2, er lädt wie damals). */
+typedef struct { uint8_t tag, chaos, lead, fills, scale, prog, tune_min, root, key_off, mask_lo, mask_hi; } fav_ext_t;
+typedef struct { uint8_t mark, ver; fav_ext_t e[NFAV]; } fav_bank_t;
+#define FAV_BANK_MARK 0xF5               /* (ein Riff hat hier 0, 2 oder 4 Takte) */
+typedef char fav_bank_fits[sizeof(fav_bank_t) <= sizeof(en_riff_t) ? 1 : -1];
+typedef struct { fav_t f; fav_ext_t x; } song_t;   /* ein Song, wie ihn Album und "Song zurück" merken */
 
 extern project_t proj;
 extern riffs_t riffs_store;
@@ -55,6 +62,9 @@ void project_defaults(void);
 int project_load(void);
 int project_save(void);
 int riffs_save(void);
+uint8_t song_tag(uint32_t seed, int style);
+void fav_get(int slot, song_t *s);       /* ein Albumplatz mit seinen Werten (x.tag 0: keine) */
+void fav_put(int slot, const song_t *s);
 void project_apply(void);
 void project_style(int st);              /* Stil wechseln: der jetzige wird gemerkt, der neue wie verlassen */
 int style_step(int st, int dir);         /* der nächste wählbare Stil in Richtung dir (War ist abgeschaltet) */

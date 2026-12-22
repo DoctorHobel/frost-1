@@ -3,10 +3,11 @@
 /* FROST-1: die Oberfläche. Teil des Unity-Builds (nach der Plattform: gfx.c, announce.c sind in Reichweite).
  *
  * Bildschirm 240 x 240: Kopf (28), Seite (144), Regler (68).
- * HOME Song -> Album -> Bild | ENV Gitarren 1/2 | ARP Spielen / Rekorder | LFO Bass | SEQ Drums 1/2 | SEL Raum
- * GLO Setup 1/2 -> Anleitung | FX Effekte (Tasten = Effekte) | ALGORITHM Akkordfolge | PRESETS Stil | SELECT Seite
- * (HOME halten + SELECT: Tempo) | PLAY spielt/ruht | REC ohne Funktion (0.9.1: Rekorder entfernt) | EDIT tippen: Bann, halten: neuer Song
- * SAVE tippen: speichern, halten: Stil zurück | OCT-/OCT+ Oktave der Tasten und der Lead */
+ * HOME Song -> Album -> Bild (beim Loslassen; HOME halten + SELECT: Tempo) | ENV Gitarren 1/2 | ARP Spielen | LFO Bass, Tonart
+ * SEQ Drums 1/2 | SEL Mixer 1/2, Raum | GLO Setup 1/2, Anleitung | FX Effekte (Tasten = Effekte), Vocals
+ * ALGORITHM Akkordfolge | PRESETS Stil | SELECT Seite | PLAY spielt, ruht | REC ohne Funktion
+ * EDIT tippen: LOOP, halten: neuer Song (im Album: laden) | SAVE tippen: speichern (im Album: auf den Platz), halten: Stil zurück
+ * OCT-/OCT+ Oktave der Lead (im Album: Song zurück, vor) */
 
 enum { V_SONG, V_ALBUM, V_PIC, V_GTR, V_GTR2, V_PLAY, V_REC, V_BASS, V_TONE, V_DRUM, V_DRUM2, V_ROOM, V_SETUP, V_SETUP2,
        V_GUIDE, V_FX, V_MIX, V_MIX2, V_VOX, V_N };
@@ -45,16 +46,25 @@ static const char *help_of(int p);
 static const char *vmode_help(void)          /* der Whisper-Hinweis nur, wenn Auto-FX und Pool ihn erlauben */
 {
     if (proj.par[P_VMODE]) return "Vocal layer: Whisper speaks lines in the verses. Auto-FX adds no extra whisper.";
-    return proj.par[P_FXAUTO] > 0 && proj.par[P_POOL] != 1 ? "Vocal layer Off. Auto-FX may still whisper now and then (Auto pool)."
+    return proj.par[P_FXAUTO] > 0 && proj.par[P_POOL] != 1 ? "Vocal layer Off. Auto-FX may still whisper. To stop it: Auto pool Band."
                                                            : "Vocal layer Off. No voice.";
+}
+static const char *keys_help(void)           /* PERFORM: was als Nächstes passiert, je Tasten-Modus */
+{
+    switch (proj.par[P_KEYS]) {
+    case KEYS_LEAD: return "Keys play the lead over the band. OCT- / OCT+: octave.";
+    case KEYS_ARR: return "White keys from the left: Intro, Riff A, B, C, Bridge, Climax, Outro. Comes at the bar end.";
+    case KEYS_SCALE: return "No sound: a key turns its note on or off. The riffs follow with the next part.";
+    default: return "Hold a key: the guitars pick your chord. Let go: the riff is back on the next bar.";
+    }
 }
 static const char *help_of(int p)
 {
     switch (p) {
     case P_TEMPO: return "Beats per minute. Hold HOME + SELECT works anywhere.";
-    case P_RAGE: return "One knob for all: silence, calm, song, harder, frenzy.";
+    case P_RAGE: return "One knob for all: no drums, calm, as the song, harder, frenzy.";
     case P_KVLT: return "From clean production to basement demo: tape, bits, noise.";
-    case P_CHAOS: return "How wildly riffs and songs change.";
+    case P_CHAOS: return "How wildly riffs and songs change. From the next song.";
     case P_GAIN: return "Distortion of the rhythm guitars.";
     case P_CHAR: return "Thin and shrieking (left) to full and wide (right).";
     case P_TREM: return "How fast the generator picks.";
@@ -65,12 +75,12 @@ static const char *help_of(int p)
     case P_VRATE: return "How fast the words come. Sync: one sound per 16th of the song.";
     case P_VDENS: return "How many lines per part. Intro, bridge and outro stay instrumental.";
     case P_VTEXT: return "The song title as chorus, new lines from its words, or both.";
-    case P_LEAD: return "How often the lead guitar plays a melody.";
+    case P_LEAD: return "How often the lead guitar plays a melody. From the next song.";
     case P_LLVL: return "Volume of the lead guitar. Same as in the mixer.";
-    case P_LOCT: return "Octave of the lead and the keys. Also OCT- / OCT+.";
-    case P_KEYS: return "Hold: guitars pick. Lead: melody. Arranger: song parts. Scale: a key toggles its note.";
+    case P_LOCT: return "Octave of the lead. Also OCT- / OCT+.";
+    case P_KEYS: return keys_help();
     case P_SCALE: return "Scale of the riffs (part of the style). Custom: your own notes (key mode Scale).";
-    case P_PROG: return "ALGORITHM: chord progression of the style. Auto = each riff its own.";
+    case P_PROG: return "ALGORITHM: chord progression of the style. Auto = each song its own.";
     case P_VOICING: return "One finger = one chord: power, minor, open (sus2). Exact: just the keys.";
     case P_KRATE: return "Picking speed while holding.";
     case P_BLVL: return "Volume of the bass. Same as in the mixer.";
@@ -83,17 +93,17 @@ static const char *help_of(int p)
     case P_KCLICK: return "The kick's click (triggered metal sound).";
     case P_SNARE: return "Snare: noisy (left) to tonal (right).";
     case P_CYM: return "How much cymbal: ride, crashes.";
-    case P_FILLS: return "How often a fill comes at the end of a part.";
+    case P_FILLS: return "How often a fill comes at the end of a part. From the next song.";
     case P_HUMAN: return "How human the hit strength varies.";
     case P_REV: return "Reverb on guitars and drums.";
     case P_SIZE: return "Size of the room. Small = rehearsal room, large = cathedral.";
     case P_ATMO: return "Synth pad and choir in intros, bridges and quiet parts. Same as in the mixer.";
     case P_WIND: return "Wind in the background.";
     case P_ROOT: return "Key of the riffs (per style).";
-    case P_MINOR: return "On: every chord is minor. Off: chords from the scale.";
+    case P_MINOR: return "On: every chord is minor. Off: chords from the scale. From the next part.";
     case P_TUNING: return "Guitars tuned down: E, D, C, B.";
     case P_SPEAKER: return "Auto: own sound for the speaker, full on headphones.";
-    case P_SLEEP: return "Nightwatch: fades out after this time.";
+    case P_SLEEP: return "All styles: the music fades out after this time, the screen goes dark.";
     case P_JOURNEY: return "After the song: Off = from the top, Stay = new song, Sometimes/Often = also a new key. The style stays.";
     case P_FXLVL: return "Volume of the effects. Same as in the mixer.";
     case P_FXAUTO: return "How often effects come by themselves.";
@@ -103,7 +113,7 @@ static const char *help_of(int p)
     case P_VOX: return "Mixer: volume of the vocals (whisper).";
     case P_FXREV: return "Reverb on effects and voices.";
     case UP_PIC: return "The mood screen appears when nothing is touched.";
-    case P_SWITCH: return "Style, progression, new song: when the change comes.";
+    case P_SWITCH: return "When a new style or progression comes: at the bar end, or up to a whole part later.";
     case UP_LEDS: return "Lights of the keys and buttons.";
     case UP_SLOT: return "Slot for stored songs. SAVE stores, EDIT loads.";
     default: return "";
@@ -111,6 +121,7 @@ static const char *help_of(int p)
 }
 
 /* ================================================================== Zustand */
+#define NHIST 9                          /* der Song jetzt und die acht davor */
 static struct {
     int view, last_main;
     char msg[2][28];
@@ -131,7 +142,18 @@ static struct {
     uint32_t touch_t;                        /* zuletzt berührt (das Bild kommt danach) */
     uint32_t style_t;                        /* PRESETS gedreht: der neue Song kommt kurz danach */
     uint32_t stop_t;                         /* STOP gedrückt (ein zweiter Druck kurz danach startet nicht neu) */
+    uint16_t stop_len;                       /* wie lange PLAY nach dem STOP nicht neu startet */
     int fav_slot;
+    int fav_auto;                            /* 1: der Platz rückt bei einem neuen Song auf den ersten freien */
+    int fav_fail;                            /* Speichern schlug fehl: dieser Platz (+1) wartet, bis es gelingt */
+    song_t ovr; uint32_t ovr_t; int ovr_slot;   /* REPLACE?: dieser Song wartet auf das zweite SAVE */
+    int home_t;                              /* HOME gedrückt (die Seite wechselt beim Loslassen, wenn SELECT nicht gedreht wurde) */
+    song_t hist[NHIST]; int hist_n, hist_i;  /* Song zurück: die letzten Songs, der jetzige */
+    int hist_mine, hist_heard, song_wait;    /* der neue Song kommt aus der Liste; der jetzige wurde gespielt; ein Laden läuft */
+    uint32_t song_seen, hist_steps;
+    int dark, slept;                         /* nach Sleep: Bild und Lichter aus */
+    int arm_style, arm_prog;                 /* zuletzt scharf geschaltet (falls die Engine kurz vor dem Abbruch schon wechselte) */
+    uint32_t batt_t; int batt_low;
     uint32_t seed_shown;
     int redraw;
     uint32_t last_draw;
@@ -215,7 +237,7 @@ static void par_set(int p, int v)
         if (p == P_KEYS) en_keys_off();
     } else if (p == UP_PIC) proj.pic_after = (uint8_t)v;
     else if (p == UP_LEDS) proj.leds = (uint8_t)v;
-    else if (p == UP_SLOT) ui.fav_slot = v;
+    else if (p == UP_SLOT) { ui.fav_slot = v; ui.fav_auto = 0; ui.ovr_t = 0; }
     if (p != UP_SLOT) ui.dirty = 1;
     ui.redraw = 1;
 }
@@ -229,6 +251,7 @@ static const char *const ARR_NAME[10] = {"Intro", "Riff A", "Riff B", "Riff C", 
 #define LOGO_H 96
 static uint8_t logo_bits[LOGO_H][LOGO_W / 8];
 static uint32_t logo_seed = 0xFFFFFFFFu;
+static int logo_style = -1;              /* (das Logo gehört zu Seed und Stil: zwei Stile können denselben Seed haben) */
 static int logo_px(int x, int y) { return (unsigned)x < LOGO_W && (unsigned)y < LOGO_H && (logo_bits[y][x >> 3] >> (x & 7) & 1); }
 static void logo_set(int x, int y) { if ((unsigned)x < LOGO_W && (unsigned)y < LOGO_H) logo_bits[y][x >> 3] |= (uint8_t)(1u << (x & 7)); }
 static void logo_line(int x0, int y0, int x1, int y1)
@@ -510,8 +533,9 @@ static const char *song_title(void)
 }
 
 /* ================================================================== der vorgemerkte Wechsel */
-/* PRESETS (Stil), ALGORITHM (Akkordfolge) und ein neuer Song (EDIT halten, Arrangeur) während der Wiedergabe: erst vormerken,
- * nach 1,5 s ohne weiteres Drehen scharf schalten, die Engine wechselt am Wechselpunkt (Setup 2: Wechsel) auf der Eins. */
+/* PRESETS (Stil) und ALGORITHM (Akkordfolge) während der Wiedergabe: erst vormerken, nach 1,5 s ohne weiteres Drehen scharf
+ * schalten, die Engine wechselt am Wechselpunkt (Setup: Switch) auf der Eins. Zurückgedreht: kein Wechsel. Ein neuer Song
+ * (EDIT halten, Arrangeur A4) kommt sofort. */
 static int pend_any(void) { return ui.pend_style >= 0 || ui.pend_prog >= 0 || ui.pend_new; }
 static void pend_clear(void) { ui.pend_style = -1; ui.pend_prog = -1; ui.pend_new = 0; ui.pend_armed = 0; }
 static int ui_root(void);
@@ -549,6 +573,7 @@ static void pend_arm(void)
     if (ui.pend_prog >= 0) t[P_PROG] = (int16_t)ui.pend_prog;
     for (p = 0; p < P_NPARAMS; p++) if (t[p] != proj.par[p]) en_stage(p, t[p]);
     en_switch();
+    ui.arm_style = ui.pend_style; ui.arm_prog = ui.pend_prog;
     ui.pend_armed = 1;
     ui.sw_total = 0;
     ui.redraw = 1;
@@ -600,7 +625,7 @@ static void draw_header(void)
     } else {
         int x = cv_text(6, 6, &FONT_B, EN_STYLE_SHORT[proj.par[P_STYLE] % EN_NSTYLES], C_HI);
         const char *ti = song_title();
-        int maxw = 160 - x, i;
+        int maxw = (en_st.bann ? 134 : 160) - x, i;       /* (LOOP steht rechts vom Titel) */
         for (i = 0; i < 39 && ti[i]; i++) t[i] = ti[i];
         t[i] = 0;
         while (i > 0 && text_w(&FONT_S, t) > maxw) { t[--i] = 0; if (i > 2) { t[i - 1] = '.'; } }
@@ -621,6 +646,16 @@ static void draw_header(void)
     cv_blit(0, 0);
 }
 
+static const char *knob_word(int p, const char *nm)
+{
+    static const char *const RAGEN[5] = {"No drums", "Calm", "As song", "Harder", "Frenzy!"};
+    int v = proj.par[p < 0 ? 0 : p];
+    if (p == P_RAGE) return RAGEN[en_rage_step(v)];
+    if (p == P_KVLT) return v < 34 ? "Clean" : v < 67 ? "Tape" : "Demo";
+    if (en_st.playing && (p == P_CHAOS || p == P_LEAD || p == P_FILLS)) return "next song";
+    if (en_st.playing && (p == P_MINOR || p == P_SCALE)) return "next part";
+    return nm;
+}
 static void draw_knobs(void)
 {
     int i;
@@ -633,6 +668,7 @@ static void draw_knobs(void)
         if (p == UP_NONE) continue;
         int lit = now - ui.knob_t[i] < 1200u, dim = knob_hint(p) != 0;
         const char *nm = par_name(p);
+        if (lit && !dim && ui.knob_hi_par == p) nm = knob_word(p, nm);            /* beim Drehen: die Stufe, oder wann der Wert wirkt */
         cv_text(x + (60 - text_w(&FONT_XS, nm)) / 2, 8, &FONT_XS, nm, dim ? C_DIM : lit ? C_WHITE : C_GRAY);
         v = par_get(p);
         par_text(p, v, t);
@@ -707,8 +743,7 @@ static const char *chord_name(int rel, char *b)
 static void draw_song(void)
 {
     int i, x;
-    char t[16];
-    if (logo_seed != en_st.seed) logo_make(song_title(), en_st.seed);
+    if (logo_seed != en_st.seed || logo_style != en_st.song_style) { logo_style = en_st.song_style; logo_make(song_title(), en_st.seed); }
     cv_begin(240, 96, C_BLACK);
     logo_draw(0, RGB(232, 236, 242));
     if (proj.par[P_SCALE] == SC_CUSTOM) {                   /* Custom: die Töne der Skala unter dem Logo */
@@ -777,7 +812,7 @@ static void draw_album(void)
     char t[40];
     cv_begin(240, 96, C_BLACK);
     cv_text(6, 2, &FONT_B, "ALBUM", C_HI);
-    t[0] = 0; t_cat(t, "Song "); { char n[8]; t_int(n, (int)en_st.song_no); t_cat(t, n); }
+    t[0] = 0; t_cat(t, "Song "); { char n[8]; t_int(n, en_st.song_no > 1u ? (int)en_st.song_no - 1 : 1); t_cat(t, n); }   /* (der erste ist beim Start schon gebaut) */
     cv_text(234 - text_w(&FONT_XS, t), 5, &FONT_XS, t, C_GRAY);
     for (i = 0; i < NFAV; i++) {
         int x = 4 + (i / 4) * 118, y = 24 + (i % 4) * 18, k;
@@ -799,8 +834,11 @@ static void draw_album(void)
         fav_t *f = &riffs_store.fav[ui.fav_slot];
         cv_text(6, 2, &FONT_XS, "Now:", C_GRAY);
         cv_text(46, 2, &FONT_XS, song_title(), C_WHITE);
-        cv_text(6, 18, &FONT_XS, "SAVE: store song here", C_GRAY);
+        const char *back = ui.hist_i > 0 ? "OCT-: song back" : ui.hist_i < ui.hist_n - 1 ? "OCT+: forward" : "OCT-: (no song)", *st = EN_STYLE_SHORT[f->style % EN_NSTYLES];
+        cv_text(6, 18, &FONT_XS, f->used ? "SAVE twice: replace" : "SAVE: store song here", C_GRAY);
         cv_text(6, 32, &FONT_XS, f->used ? "EDIT: load this song" : "EDIT: (slot empty)", f->used ? C_GRAY : C_DIM);
+        cv_text(234 - text_w(&FONT_XS, back), 32, &FONT_XS, back, ui.hist_n > 1 ? C_GRAY : C_DIM);
+        if (f->used) cv_text(234 - text_w(&FONT_XS, st), 18, &FONT_XS, st, C_HI);   /* (gleiche Titel gibt es in zwei Stilen) */
     }
     cv_blit(0, 124);
 }
@@ -892,15 +930,15 @@ static void draw_page(void)
             int pc;
             cv_rect(0, 22, 240, 74, C_BLACK);
             for (pc = 0; pc < 12; pc++) {
-                int on = m >> pc & 1u, xx = 6 + (pc % 6) * 38, yy = 24 + (pc / 6) * 30;
+                int on = m >> pc & 1u, xx = 6 + (pc % 6) * 38, yy = 21 + (pc / 6) * 30;
                 const char *nn = NOTE_NAME[(ui_root() + pc) % 12];
                 const char *st = pc == 0 ? "ROOT" : on ? "ON" : "OFF";
-                cv_rect(xx, yy, 34, 27, pc == 0 ? C_HI : on ? C_LINE : C_BLACK);
-                cv_rect(xx, yy + 26, 34, 1, C_LINE);
-                cv_text(xx + (34 - text_w(&FONT_S, nn)) / 2, yy + 1, &FONT_S, nn, pc == 0 ? C_BLACK : on ? C_WHITE : C_DIM);
-                cv_text(xx + (34 - text_w(&FONT_T, st)) / 2, yy + 17, &FONT_T, st, pc == 0 ? C_BLACK : on ? C_HI : C_DIM);
+                cv_rect(xx, yy, 34, 28, pc == 0 ? C_HI : on ? C_LINE : C_BLACK);
+                cv_rect(xx, yy + 27, 34, 1, C_LINE);
+                cv_text(xx + (34 - text_w(&FONT_S, nn)) / 2, yy, &FONT_S, nn, pc == 0 ? C_BLACK : on ? C_WHITE : C_DIM);
+                cv_text(xx + (34 - text_w(&FONT_T, st)) / 2, yy + 16, &FONT_T, st, pc == 0 ? C_BLACK : on ? C_HI : C_DIM);
             }
-            cv_text(6, 85, &FONT_XS, EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES], C_GRAY);
+            cv_text(6, 81, &FONT_XS, EN_SCALE_NAME[proj.par[P_SCALE] % EN_NSCALES], C_GRAY);
         }
         if (ui.view == V_PLAY) {
             const char *m = proj.par[P_KEYS] == KEYS_ARR ? "ARRANGER" : proj.par[P_KEYS] == KEYS_SCALE ? "KEYS: SCALE" :
@@ -962,6 +1000,15 @@ static void draw_page(void)
             t_int(n, (int)ui.cpu_peak); t_cat(c, n); t_cat(c, "% DROPOUTS "); t_int(n, (int)plat_xruns()); t_cat(c, n);
             cv_text(234 - text_w(&FONT_XS, c), 5, &FONT_XS, c, ui.cpu_peak > 90 || plat_xruns() ? RGB(240, 90, 80) : C_GRAY);
         }
+        if (ui.view == V_SETUP2) {                     /* der Akku */
+            int b = plat_battery();
+            cv_text(6, 28 + 2 * 16, &FONT_XS, "Battery", C_GRAY);
+            if (b < 0 || b > 3) cv_text(90, 28 + 2 * 16, &FONT_XS, b < 0 ? "-" : "USB power", C_HI);
+            else {
+                for (k = 0; k < 3; k++) cv_rect(90 + k * 14, 30 + 2 * 16, 11, 10, k < b ? C_HI : C_LINE);
+                if (b == 0) cv_text(136, 28 + 2 * 16, &FONT_XS, "low", C_WHITE);
+            }
+        }
         for (k = 0; k < 4; k++) {
             int p = PAGE_PAR[ui.view][k], lo, hi, v;
             if (p == UP_NONE) continue;
@@ -1002,9 +1049,9 @@ static void fx_info(int y)                               /* Titelzeile rechts: T
 {
     int lk = ui.fx_last - 1, i = lk >= 0 && lk < EN_FX_KEYS ? EN_FX_KEY[lk] : -1;
     char t[40];
-    if (i < 0) { cv_text(234 - text_w(&FONT_XS, "tap = on/off"), y, &FONT_XS, "tap = on/off", C_GRAY); return; }
+    if (i < 0) { static const char *const H = "hold: play, tap: stays on"; cv_text(234 - text_w(&FONT_XS, H), y, &FONT_XS, H, C_GRAY); return; }
     t[0] = 0; t_cat(t, FX_NOTE[lk % 12]); { char n[4]; t_int(n, 3 + (lk + 5) / 12); t_cat(t, n); }
-    t_cat(t, (ui.fx_latched >> i & 1u) && (en_st.fx_on >> i & 1u) ? "  latched" : "  hold or tap");
+    t_cat(t, (ui.fx_latched >> i & 1u) && (en_st.fx_on >> i & 1u) ? "  stays on" : en_fx_once(i) ? "  tap: once" : "  hold or tap");
     cv_text(234 - text_w(&FONT_XS, t), y, &FONT_XS, t, C_GRAY);
 }
 static void key_label(int x, int y, const char *s, uint16_t c)    /* senkrecht, Buchstabe für Buchstabe */
@@ -1052,23 +1099,27 @@ static void draw_fx(void)                                /* (eine Fläche hat h�
     cv_begin(240, 48, C_BLACK); fx_body(96); cv_blit(0, 124);
 }
 
-static void draw_guide(void)
+static void draw_guide(void)                             /* 15 Zeilen zu 13 Pixeln (keine Regler: die ganze Höhe) */
 {
-    static const char *const G[][2] = {
-        {"PLAY", "plays / rests"}, {"EDIT", "tap: loop, hold: song"},
-        {"SAVE", "save, hold: reset style"}, {"HOME", "Song, Album, Mood"}, {"FX", "Effects (hold + key)"},
-        {"PRESETS", "Style"}, {"ALGORITHM", "Progression (Auto, 1..)"}, {"SELECT", "Page (HOME + : tempo)"},
-        {"OCT -/+", "Octave of keys and lead"}, {"ENV ARP LFO", "Guitars, Perform, Bass/Key"}, {"SEQ SEL GLO", "Drums, Room, Setup"},
-        {"Hold page", "reset this page only"}};
-    int i;
-    cv_begin(240, 96, C_BLACK);
-    for (i = 0; i < 7; i++) { cv_text(6, 2 + i * 13, &FONT_XS, G[i][0], C_HI); cv_text(70, 2 + i * 13, &FONT_XS, G[i][1], C_GRAY); }
-    cv_blit(0, 28);
-    cv_begin(240, 58, C_BLACK);
-    for (i = 7; i < 12; i++) { cv_text(6, (i - 7) * 9 - 2, &FONT_T, G[i][0], C_HI); cv_text(80, (i - 7) * 9 - 2, &FONT_T, G[i][1], C_GRAY); }
-    cv_blit(0, 124);
-    cv_begin(240, 58, C_BLACK);                          /* (die Anleitung hat keine Regler: der Rest bleibt leer) */
-    cv_blit(0, 182);
+    static const char *const G[15][2] = {
+        {"PLAY", "play / end. Twice: stop now"}, {"EDIT", "tap: loop, hold: new song"},
+        {"SAVE", "tap: save, hold: reset style"}, {"HOME", "Song, Album, Mood"},
+        {"ALBUM", "SAVE store, EDIT load"}, {"", "OCT- song back, OCT+ forward"},
+        {"PRESETS", "style"}, {"ALGORITHM", "chord progression"}, {"SELECT", "pages. With HOME: tempo"},
+        {"FX", "effects, again: vocals"}, {"ENV / ARP", "guitars / perform"}, {"LFO / SEQ", "bass, key / drums"},
+        {"SEL / GLO", "mixer, room / setup"}, {"OCT- OCT+", "octave of the lead"},
+        {"Hold 1.5 s", "ENV ARP LFO SEQ SEL: reset"}};
+    static const uint8_t R0[4] = {0, 7, 14, 15}, HH[3] = {96, 96, 20};
+    int c, i, y = 28;
+    for (c = 0; c < 3; c++) {
+        cv_begin(240, HH[c], C_BLACK);
+        for (i = R0[c]; i < R0[c + 1]; i++) {
+            cv_text(6, 2 + (i - R0[c]) * 13, &FONT_XS, G[i][0], C_HI);
+            cv_text(74, 2 + (i - R0[c]) * 13, &FONT_XS, G[i][1], C_GRAY);
+        }
+        cv_blit(0, (uint32_t)y);
+        y += HH[c];
+    }
 }
 
 static void draw(void)
@@ -1108,15 +1159,15 @@ static int arr_action(int k)
 /* eine Seitentaste gehalten: die Werte ihrer Seiten zurück auf das Rezept des Stils (SAVE macht es dauerhaft) */
 static void page_reset(int b)
 {
-    static const struct { int8_t btn, v1, v2; const char *name; } PG[] = {
-        {B_ENV, V_GTR, V_GTR2, "GUITARS"}, {B_ARP, V_PLAY, V_PLAY, "PERFORM"}, {B_LFO, V_BASS, V_TONE, "BASS + KEY"},
-        {B_SEQ, V_DRUM, V_DRUM2, "DRUMS"}, {B_SEL, V_MIX, V_MIX2, "MIXER"}};
+    static const struct { int8_t btn, v1, v2, v3; } PG[] = {
+        {B_ENV, V_GTR, V_GTR2, -1}, {B_ARP, V_PLAY, -1, -1}, {B_LFO, V_BASS, V_TONE, -1},
+        {B_SEQ, V_DRUM, V_DRUM2, -1}, {B_SEL, V_MIX, V_MIX2, V_ROOM}};   /* (ROOM fehlte bis 0.9.2) */
     int16_t r[P_NPARAMS];
     char t[28];
     int i, k;
     for (i = 0; i < (int)(sizeof PG / sizeof PG[0]); i++) {
         if (PG[i].btn != b) continue;
-        if (ui.page_from != PG[i].v1 && ui.page_from != PG[i].v2) return;   /* von einer anderen Seite: halten blättert nur (bis 20.12. setzte es zurück) */
+        if (ui.page_from != PG[i].v1 && ui.page_from != PG[i].v2 && ui.page_from != PG[i].v3) return;   /* von einer anderen Seite: halten blättert nur (bis 20.12. setzte es zurück) */
         int v = ui.page_from;
         en_style_recipe(proj.par[P_STYLE] % EN_NSTYLES, r);
         for (k = 0; k < 4; k++) {                    /* nur die Seite, die zu sehen war (bis 20.12.: beide Seiten der Taste) */
@@ -1124,7 +1175,7 @@ static void page_reset(int b)
             if (p1 >= 0) par_set(p1, r[p1]);
         }
         view_set(v);                                 /* halten blättert nicht */
-        t[0] = 0; t_cat(t, PG[i].name); t_cat(t, v == PG[i].v1 ? (b == B_SEL ? " 1-4" : " 1") : (b == B_SEL ? " 5-8" : " 2"));
+        t[0] = 0; t_cat(t, PAGE_NAME[v]); if (v == V_MIX) t_cat(t, " 1-4"); if (v == V_MIX2) t_cat(t, " 5-8");
         ui_say(t, "RESET");                         /* (SAVE leuchtet: speichern zum Behalten) */
         ui.dirty = 1;
         return;
@@ -1133,8 +1184,98 @@ static void page_reset(int b)
 static void new_song(void)                   /* EDIT gehalten, Arrangeur: sofort (ein vorgemerkter Wechsel verfällt) */
 {
     pend_cancel();
+    ui.style_t = 0;                          /* (im Stopp: der Song nach der Stilwahl ist dieser, es kommt kein zweiter) */
     en_new_song(0);
     ui_say("NEW SONG", "");
+}
+
+/* ------------------------------------------------------------------ Songs merken: Album und Song zurück */
+/* der Song, der jetzt läuft: Seed, Stil, Form, die Werte, mit denen er gebaut ist, und seine Tonart */
+static void song_snap(song_t *s)
+{
+    uint16_t m = (uint16_t)proj.par[P_CMASK];
+    s->f.seed = en_st.seed; s->f.style = en_st.song_style; s->f.used = 1; s->f.rsv[0] = en_st.form; s->f.rsv[1] = 0;
+    s->x.tag = song_tag(s->f.seed, s->f.style);
+    s->x.chaos = en_st.cs_chaos; s->x.lead = en_st.cs_lead; s->x.fills = en_st.cs_fills;
+    s->x.scale = (uint8_t)proj.par[P_SCALE]; s->x.prog = (uint8_t)proj.par[P_PROG]; s->x.root = (uint8_t)proj.par[P_ROOT];
+    s->x.tune_min = (uint8_t)(proj.par[P_TUNING] | (proj.par[P_MINOR] ? 4 : 0));
+    s->x.key_off = en_st.key_off; s->x.mask_lo = (uint8_t)m; s->x.mask_hi = (uint8_t)(m >> 8);
+}
+static int song_same(const song_t *a, const song_t *b)
+{
+    return a->f.used && b->f.used && a->f.seed == b->f.seed && a->f.style == b->f.style && a->f.rsv[0] == b->f.rsv[0];
+}
+static const char *song_name(const song_t *s) { static char t[32]; en_title(s->f.seed, s->f.style, t, sizeof t); return t; }
+static void song_load(const song_t *s)       /* einen gemerkten Song spielen; Regler, die ihn bestimmen, springen mit */
+{
+    int k, ch = s->f.style != proj.par[P_STYLE];
+    pend_cancel();
+    ui.style_t = 0;                          /* (bis 20.12. lief der Stil-Timer weiter) */
+    project_style(s->f.style);
+    if (s->x.tag) {
+        const struct { uint8_t p; int16_t v; } V[] = {
+            {P_CHAOS, s->x.chaos}, {P_LEAD, s->x.lead}, {P_FILLS, s->x.fills}, {P_CMASK, (int16_t)(s->x.mask_lo | s->x.mask_hi << 8)},
+            {P_SCALE, s->x.scale}, {P_PROG, s->x.prog}, {P_ROOT, s->x.root}, {P_TUNING, s->x.tune_min & 3}, {P_MINOR, s->x.tune_min >> 2 & 1}};
+        for (k = 0; k < (int)(sizeof V / sizeof V[0]); k++) {
+            const en_param_t *q = en_param_info(V[k].p);
+            if (V[k].v < q->lo || V[k].v > q->hi || proj.par[V[k].p] == V[k].v) continue;
+            proj.par[V[k].p] = V[k].v; en_set(V[k].p, V[k].v); ch = 1;
+        }
+        if (proj.par[P_PROG] > en_prog_count(proj.par[P_STYLE])) { proj.par[P_PROG] = 0; en_set(P_PROG, 0); }
+    }
+    en_new_song_key(s->f.seed, s->f.rsv[0], s->x.tag ? s->x.key_off : 0);
+    if (ch) ui.dirty = 1;                    /* (Stil oder Werte weichen vom Gespeicherten ab: SAVE leuchtet) */
+    ui.song_wait = 1;
+    ui.redraw = 1;
+}
+static int fav_free(void) { int i; for (i = 0; i < NFAV; i++) if (!riffs_store.fav[i].used) return i; return -1; }
+/* je Frame: ein neuer Song? Dann die Liste weiterschieben (nur gespielte Songs zählen); sonst den jetzigen nachführen */
+static void song_watch(void)
+{
+    if (en_st.song_no != ui.song_seen) {
+        ui.song_seen = en_st.song_no; ui.redraw = 1; ui.song_wait = 0;
+        if (ui.hist_mine) ui.hist_mine = 0;
+        else if (!ui.hist_n) ui.hist_n = 1;
+        else if (ui.hist_heard || ui.hist_i < ui.hist_n - 1) {
+            song_t cur = ui.hist[ui.hist_i]; int k;
+            for (k = ui.hist_i; k < ui.hist_n - 1; k++) ui.hist[k] = ui.hist[k + 1];   /* (nach "zurück": der gespielte ist der letzte davor) */
+            ui.hist[ui.hist_n - 1] = cur;
+            if (ui.hist_n == NHIST) { for (k = 0; k < NHIST - 1; k++) ui.hist[k] = ui.hist[k + 1]; ui.hist_n--; }
+            ui.hist_i = ui.hist_n++;
+        }
+        ui.hist[ui.hist_i].f.used = 0;
+        ui.hist_heard = 0; ui.hist_steps = en_st.steps;
+        if (ui.fav_auto && !ui.fav_fail && riffs_store.fav[ui.fav_slot].used && fav_free() >= 0) ui.fav_slot = fav_free();
+        return;
+    }
+    if (ui.song_wait || ui.style_t || proj.par[P_STYLE] != en_st.song_style || (ui.pend_armed && en_st.sw_count != ui.sw_seen)) return;
+    song_snap(&ui.hist[ui.hist_i]);
+    if (en_st.playing && en_st.steps - ui.hist_steps > 16u) ui.hist_heard = 1;   /* (mehr als ein Takt gespielt) */
+}
+static void song_step(int dir)               /* Album, OCT- / OCT+: der Song davor, danach */
+{
+    int t = ui.hist_i + dir;
+    if (ui.song_wait) return;
+    if (t < 0 || t >= ui.hist_n || !ui.hist[t].f.used) { ui_say(dir < 0 ? "NO SONG" : "NO SONG", dir < 0 ? "BEFORE THIS" : "AFTER THIS"); return; }
+    ui.hist_i = t; ui.hist_mine = 1;
+    song_load(&ui.hist[t]);
+    ui_say(dir < 0 ? "BACK" : "FORWARD", song_name(&ui.hist[t]));
+}
+/* SAVE im Album. 1: die Bank ist gefüllt, jetzt schreiben; 0: erst nachfragen */
+static int album_store(uint32_t now)
+{
+    song_t s, old;
+    if (ui.fav_fail == ui.fav_slot + 1) return 1;   /* der letzte Versuch schlug fehl: derselbe Song noch einmal (bis 0.9.2 der jetzige) */
+    if (ui.ovr_t && ui.ovr_slot == ui.fav_slot && now - ui.ovr_t < 4000u) { fav_put(ui.fav_slot, &ui.ovr); ui.ovr_t = 0; return 1; }
+    song_snap(&s);
+    fav_get(ui.fav_slot, &old);
+    if (old.f.used && !song_same(&old, &s)) {      /* belegt: erst das zweite SAVE ersetzt (den Song, der beim ersten lief) */
+        ui.ovr = s; ui.ovr_t = now ? now : 1; ui.ovr_slot = ui.fav_slot;
+        ui_say("REPLACE?", "PRESS SAVE AGAIN"); ui.msg_until = now + 4000u;
+        return 0;
+    }
+    fav_put(ui.fav_slot, &s);
+    return 1;
 }
 
 /* einen Ton der Skala schalten: aus einer festen Skala wird zuerst Custom (mit ihrer Maske) */
@@ -1161,6 +1302,8 @@ static void keys_input(uint32_t keys)
         int down = (keys & bit) && !(ui.keys & bit), up = !(keys & bit) && (ui.keys & bit);
         if (!down && !up) continue;
         ui.touch_t = now;
+        if (up && ui.key_unlatch[k]) { ui.key_unlatch[k] = 0; ui.key_fx[k] = 0; ui.redraw = 1; continue; }   /* (auch wenn FX schon los ist: bis 0.9.2 blieb der nächste gehaltene Effekt an) */
+        if (down) ui.key_unlatch[k] = 0;
         if (up && ui.key_note[k]) { ui.key_note[k] = 0; en_key(53 + (int)k, 0); continue; }   /* (bis 20.12.: nach FX blieb der Ton hängen) */
         if (is_fx_mode() || ui.key_fx[k]) {
             int i = k < EN_FX_KEYS ? EN_FX_KEY[k] : -1;      /* (0.9: die Belegung ist eine Tabelle; bis 0.8 Taste = Effekt-Nummer) */
@@ -1171,12 +1314,12 @@ static void keys_input(uint32_t keys)
                 if (ui.btn >> B_FX & 1u) ui.fx_used = 1;
                 ui.key_t[k] = now;
                 if ((ui.fx_latched >> i & 1u) && (en_st.fx_on >> i & 1u)) { ui.fx_latched &= ~(1u << i); en_fx(i, 0); ui.key_unlatch[k] = 1; }
-                else { ui.fx_latched &= ~(1u << i); en_fx(i, 1); ui.key_fx[k] = (uint8_t)(i + 1); ui_say(EN_FX_NAME[i], ""); }
+                else { ui.fx_latched &= ~(1u << i); en_fx(i, 1); ui.key_fx[k] = (uint8_t)(i + 1); ui_say(EN_FX_NAME[i], en_fx_silent(i) ? "DRUMS AT 0" : ""); }
             } else {
-                if (ui.key_unlatch[k]) ui.key_unlatch[k] = 0;
-                else if (ui.key_fx[k]) {
+                if (ui.key_fx[k]) {
                     int j = ui.key_fx[k] - 1;
-                    if (now - ui.key_t[k] < 300u) ui.fx_latched |= 1u << j;     /* getippt: rastet ein */
+                    if (now - ui.key_t[k] < 300u && en_fx_once(j)) en_fx(j, 2);   /* getippt: Fill, Bell, Pick slide klingen einmal (1.0) */
+                    else if (now - ui.key_t[k] < 300u) ui.fx_latched |= 1u << j;  /* getippt: bleibt an */
                     else en_fx(j, 0);                                         /* gehalten: nur so lange */
                 }
                 ui.key_fx[k] = 0;
@@ -1198,6 +1341,7 @@ static void keys_input(uint32_t keys)
             else { ui.arr_new_t = now ? now : 1; ui_say("NEW SONG?", "PRESS A4 AGAIN"); }   /* (bis 20.12.: sofort, ein Fehlgriff verwarf den Song) */
             continue;
         }
+        if (down && !en_st.playing) ui_say("PRESS PLAY", "");   /* (im Stopp spielen die Tasten nichts) */
         if (down) ui.key_note[k] = 1;
         en_key(53 + (int)k, down);
     }
@@ -1223,29 +1367,33 @@ static void input(void)
 {
     uint32_t btn = plat_buttons(), keys = plat_keys(), now = plat_ms(), k;
     int32_t e;
-    if (btn != ui.btn || keys != ui.keys) ui.touch_t = now;
+    if (btn != ui.btn || keys != ui.keys) { ui.touch_t = now; en_entropy(now); }   /* (der Zeitpunkt würfelt die nächsten Songs) */
+    if (ui.dark && (btn & ~ui.btn || keys & ~ui.keys)) ui.dark = 0;
     keys_input(keys);
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
         int down = (btn & bit) && !(ui.btn & bit), up = !(btn & bit) && (ui.btn & bit);
         if (k == B_REC) continue;                                              /* REC: ohne Funktion (0.9.1, Rekorder entfernt) */
         if (ui.view == V_PIC && down && k != B_PLAY) {                         /* Mood-Screen: eine Taste holt die Seite (HOME: Song) */
-            view_set(k == B_HOME ? V_SONG : pic_back()); ui.btn = btn; return;
+            view_set(k == B_HOME ? V_SONG : pic_back()); ui.home_t = 0; ui.btn = btn; return;
         }
         if (ui.view == V_PIC && down) view_set(pic_back());   /* PLAY: wirkt gleich */
         if (down) {
             ui.page_from = ui.view;
             switch (k) {
             case B_PLAY:
-                if (!en_st.playing && ui.stop_t && now - ui.stop_t < 1500u) { ui_say("OFF", ""); }   /* zweiter STOP nach dem Schluss: bleibt aus */
-                else if (!en_st.playing) { en_play(1); ui_say("PLAYING", ""); }
-                else if (!en_st.stopping) { en_play(0); ui.stop_t = now; ui_say("END", "AT BAR END"); }
-                else { en_play(0); ui.stop_t = now; ui_say("OFF", "NOW"); }
+                if (!en_st.playing && ui.stop_t && now - ui.stop_t < ui.stop_len) { ui_say("OFF", ""); }   /* zweiter STOP nach dem Schluss: bleibt aus */
+                else if (!en_st.playing) {
+                    if (ui.style_t) { ui.style_t = 0; en_new_song(0); }   /* gerade ein anderer Stil gewählt: gleich sein Song (bis 0.9.2 erst der alte) */
+                    en_play(1); ui_say("PLAYING", "");
+                }
+                else if (!en_st.stopping) { en_play(0); ui.stop_t = now; ui.stop_len = 1500; ui_say("END", "AT BAR END"); }
+                else { en_play(0); ui.stop_t = now; ui.stop_len = 350; ui_say("OFF", "NOW"); }   /* (gewollt aus: PLAY geht gleich wieder) */
                 break;
             case B_EDIT: ui.edit_t = now; break;
             case B_SAVE: ui.save_t = now; break;
             case B_FX: ui.fx_t = now; ui.fx_used = 0; break;
-            case B_HOME: view_set(ui.view == V_SONG ? V_ALBUM : ui.view == V_ALBUM ? V_PIC : V_SONG); break;
+            case B_HOME: ui.home_t = 1; break;               /* (die Seite wechselt beim Loslassen: HOME + SELECT ist das Tempo) */
             case B_ENV: view_set(ui.view == V_GTR ? V_GTR2 : V_GTR); ui.page_t = now; ui.page_btn = B_ENV; break;
             case B_ARP: view_set(V_PLAY); ui.page_t = now; ui.page_btn = B_ARP; break;
             case B_LFO: view_set(ui.view == V_BASS ? V_TONE : V_BASS); ui.page_t = now; ui.page_btn = B_LFO; break;
@@ -1254,6 +1402,7 @@ static void input(void)
             case B_GLO: view_set(ui.view == V_SETUP ? V_SETUP2 : ui.view == V_SETUP2 ? V_GUIDE : V_SETUP); break;
             case B_OCTDN: case B_OCTUP: {
                 char t[8];
+                if (ui.view == V_ALBUM) { song_step(k == B_OCTUP ? 1 : -1); break; }
                 par_set(P_LOCT, proj.par[P_LOCT] + (k == B_OCTUP ? 1 : -1));
                 par_text(P_LOCT, proj.par[P_LOCT], t);
                 ui_say("OCTAVE", t);
@@ -1263,10 +1412,12 @@ static void input(void)
             }
         }
         if (up) {
+            if (k == B_HOME && ui.home_t) { ui.home_t = 0; view_set(ui.view == V_SONG ? V_ALBUM : ui.view == V_ALBUM ? V_PIC : V_SONG); }
             if (k == B_EDIT && ui.edit_t) {
                 if (ui.view == V_ALBUM) {                     /* Album: den gemerkten Song laden */
-                    fav_t *f = &riffs_store.fav[ui.fav_slot];
-                    if (f->used) { pend_cancel(); ui.style_t = 0; project_style(f->style); en_new_song_form(f->seed, f->rsv[0]); ui_say("LOADED", ""); }   /* (bis 20.12. lief der Stil-Timer weiter; 0.9: die Songform des Favoriten, alte = 0) */
+                    song_t s;
+                    fav_get(ui.fav_slot, &s);
+                    if (s.f.used) { song_load(&s); ui_say("LOADED", song_name(&s)); }
                     else ui_say("SLOT EMPTY", "");
                 } else { en_bann(!en_st.bann); ui_say("LOOP", en_st.bann ? "OFF" : "ON: THE PART LOOPS"); }
                 ui.edit_t = 0;
@@ -1275,19 +1426,20 @@ static void input(void)
                 ui_say("WAIT", "THE NEW SONG COMES FIRST");   /* sonst: alter Seed mit neuem Stil */
                 ui.save_t = 0;
             }
-            if (k == B_SAVE && ui.save_t) {
-                if (ui.view == V_ALBUM) {
-                    fav_t *f = &riffs_store.fav[ui.fav_slot];
-                    f->seed = en_st.seed; f->style = (uint8_t)proj.par[P_STYLE]; f->used = 1; f->rsv[0] = en_st.form;   /* (0.9: die Songform) */
-                    ui.riffs_dirty = 1;
-                }
+            if (k == B_SAVE && ui.save_t && (ui.view != V_ALBUM || album_store(now))) {
+                int alb = ui.view == V_ALBUM;
+                if (alb) ui.riffs_dirty = 1;
                 int a = project_save(), b = riffs_save();   /* (bis 20.12. meldete das Album STORED vor dem Schreiben) */
                 if (a == 0 && b == 0) {
-                    if (ui.view == V_ALBUM) ui_say("STORED", song_title()); else ui_say("SAVED", "");
-                    ui.dirty = 0; ui.riffs_dirty = 0;
-                } else ui_say("SAVE FAILED", "PRESS SAVE TO RETRY");
-                ui.save_t = 0;
+                    song_t s; fav_get(ui.fav_slot, &s);
+                    if (alb) { ui_say("STORED", song_name(&s)); ui.fav_auto = 1; } else ui_say("SAVED", "");
+                    ui.dirty = 0; ui.riffs_dirty = 0; ui.fav_fail = 0;
+                } else {
+                    if (alb) ui.fav_fail = ui.fav_slot + 1;
+                    ui_say("SAVE FAILED", "PRESS SAVE TO RETRY");
+                }
             }
+            if (k == B_SAVE) ui.save_t = 0;
             if (k == B_FX) {
                 if (!ui.fx_used) view_set(ui.view == V_FX ? V_VOX : ui.view == V_VOX ? ui.last_main : V_FX);   /* FX, VOCALS, zurück */
                 ui.fx_t = 0;
@@ -1304,11 +1456,12 @@ static void input(void)
     /* Drehgeber */
     for (k = 0; k < NE; k++) {
         if ((e = plat_enc((int)k)) == 0) continue;
-        ui.touch_t = now;
+        ui.touch_t = now; en_entropy(now ^ (uint32_t)e << 16); ui.dark = 0;
         if (ui.view == V_PIC) { view_set(pic_back()); ui.wake_t = now ? now : 1; ui.wake_enc = (uint8_t)k; continue; }   /* der Dreh weckt nur (bis 20.12. änderte er schon Tempo oder Wert) */
         if (ui.wake_t && k == ui.wake_enc && now - ui.wake_t < 400u) continue;   /* (die restlichen Rasten derselben Bewegung auch) */
         if (k == EN_SELECT) {
-            if (btn >> B_HOME & 1u) {                        /* HOME halten: Tempo */
+            if (btn >> B_HOME & 1u) {                        /* HOME halten: Tempo (die Seite bleibt) */
+                ui.home_t = 0;
                 par_set(P_TEMPO, proj.par[P_TEMPO] + e * (now - ui.enc_t[0] < 60u ? 5 : 1));
                 ui.enc_t[0] = now;
                 char t[12]; par_text(P_TEMPO, proj.par[P_TEMPO], t); ui_say("TEMPO", t);
@@ -1324,21 +1477,28 @@ static void input(void)
             int v = ((base + (e > 0 ? 1 : -1)) % n + n) % n;
             if (en_st.playing) {                             /* vormerken: auf der Eins, derselbe Song */
                 ui.pend_prog = v;
-                pend_touch();
+                if (ui.pend_style < 0 && v == proj.par[P_PROG]) {   /* zurück auf die Folge, die läuft: kein Wechsel (1.0) */
+                    ui.pend_prog = -1;
+                    if (!ui.pend_new) { pend_cancel(); prog_say(st, v); } else pend_touch();
+                } else pend_touch();
             } else {
                 par_set(P_PROG, v);
                 prog_say(st, v);
             }
         } else if (k == EN_PRESET) {
             if (en_st.playing) {
-                int base = ui.pend_style >= 0 ? ui.pend_style : proj.par[P_STYLE] % EN_NSTYLES;
+                int cur = proj.par[P_STYLE] % EN_NSTYLES, base = ui.pend_style >= 0 ? ui.pend_style : cur;
                 ui.pend_style = style_step(base, e > 0 ? 1 : -1);
-                pend_touch();
+                ui.pend_prog = -1;                           /* (eine Folge gehört zu ihrem Stil: der neue bringt seine eigene mit) */
+                if (ui.pend_style == cur) {                  /* zurück auf den Stil, der läuft: der Song bleibt (1.0) */
+                    ui.pend_style = -1;
+                    if (!ui.pend_new) { pend_cancel(); ui_say(EN_STYLE_NAME[cur], "STAYS"); } else pend_touch();
+                } else pend_touch();
             } else {
                 project_style(style_step(proj.par[P_STYLE] % EN_NSTYLES, e > 0 ? 1 : -1));
                 ui.dirty = 1;
                 ui_say("STYLE", EN_STYLE_NAME[proj.par[P_STYLE] % EN_NSTYLES]);
-                ui.style_t = now;
+                ui.style_t = proj.par[P_STYLE] != en_st.song_style ? now : 0;   /* (zurück beim Stil des Songs: er bleibt) */
             }
         } else knob_turn((int)k - EN_K1, e);
     }
@@ -1352,7 +1512,7 @@ static void lights(void)
     uint32_t b = 0, kl = 0, kd = 0, k;
     static const uint8_t VB[V_N] = {B_HOME, B_HOME, B_HOME, B_ENV, B_ENV, B_ARP, B_ARP, B_LFO, B_LFO, B_SEQ, B_SEQ, B_SEL, B_GLO, B_GLO, B_GLO, B_FX,
                                     B_SEL, B_SEL, B_FX};
-    if (!proj.leds) { plat_lights(0, 0, 0, 0, 0); return; }
+    if (!proj.leds || ui.dark) { plat_lights(0, 0, 0, 0, 0); return; }
     b |= 1u << VB[ui.view];
     if (en_st.playing && !(en_st.stopping && (plat_ms() / 250u & 1u))) b |= LED_PLAY_GREEN;   /* blinkt beim Ende */
     if (ui.dirty || ui.riffs_dirty) b |= 1u << B_SAVE;
@@ -1388,6 +1548,8 @@ void ui_init(void)
     ui.hp = -1;
     pend_clear();
     ui.sw_seen = en_st.sw_count;
+    ui.fav_auto = 1; ui.fav_slot = fav_free() >= 0 ? fav_free() : 0;   /* der erste freie Platz (1.0) */
+    ui.batt_t = plat_ms();
     ui.splash = 1;
     ui.splash_t0 = plat_ms();
     pic_init();
@@ -1406,6 +1568,7 @@ static void splash_input(void)
     uint32_t btn = plat_buttons(), keys = plat_keys(), now = plat_ms(), k;
     int any = (btn & ~ui.btn) || (keys & ~ui.keys);
     for (k = 0; k < NE; k++) if (plat_enc((int)k)) any = 1;
+    if (any) en_entropy(now);
     if (any && (!ui.splash_fade_t || ui.splash_fade_len > 300u)) {
         uint32_t f = ui.splash_fade_t ? now - ui.splash_fade_t : 0;
         if (!ui.splash_fade_t || f < ui.splash_fade_len - 300u) { ui.splash_fade_t = now; ui.splash_fade_len = 300u; }
@@ -1462,12 +1625,26 @@ void ui_frame(void)
         if (!ui.sw_total && en_st.sw_left) ui.sw_total = en_st.sw_left;
         ui.redraw = 1;
     }
-    if (en_st.sw_count != ui.sw_seen) { ui.sw_seen = en_st.sw_count; if (pend_any()) pend_done(); }
+    if (en_st.sw_count != ui.sw_seen) {
+        ui.sw_seen = en_st.sw_count;
+        if (!ui.pend_armed) { ui.pend_style = ui.arm_style; ui.pend_prog = ui.arm_prog; ui.pend_new = 0; }   /* (abgebrochen, als die Engine schon wechselte: gilt) */
+        pend_done();
+    }
+    song_watch();
     if (pend_any() && ui.view == V_PIC) view_set(ui.last_main);
+    /* nach Sleep: Bild schwarz, Lichter aus, bis jemand etwas berührt (und wieder, wenn der Mood-Screen käme) */
+    if (en_st.asleep && !ui.slept) { ui.slept = 1; ui.dark = 1; view_set(V_PIC); lcd_fill(0, 0, 240, 240, C_BLACK); }
+    if (!en_st.asleep) { ui.slept = 0; ui.dark = 0; }
+    /* der Akku ist fast leer: alle 5 Minuten ein Hinweis (nicht am USB) */
+    if (now - ui.batt_t >= 2000u) {
+        ui.batt_t = now;
+        ui.batt_low = plat_battery() == 0 ? ui.batt_low + 1 : 0;
+        if (ui.batt_low % 150 == 5) { if (ui.view == V_PIC) ui.batt_low--; else ui_say("BATTERY", "LOW"); }   /* (im Mood-Screen: warten, bis jemand hinsieht) */
+    }
     /* der Mood-Screen kommt nach einer Weile ohne Berührung (nicht in der Anleitung, nicht bei einer Wahl) */
     if (proj.pic_after && ui.view != V_PIC && ui.view != V_GUIDE && !pend_any()) {
         static const uint32_t AFTER[5] = {0, 10000u, 30000u, 60000u, 180000u};
-        if ((int32_t)(now - ui.touch_t) > (int32_t)AFTER[proj.pic_after % 5]) view_set(V_PIC);
+        if ((int32_t)(now - ui.touch_t) > (int32_t)AFTER[proj.pic_after % 5]) { view_set(V_PIC); if (ui.slept) { ui.dark = 1; lcd_fill(0, 0, 240, 240, C_BLACK); } }
     }
     if (ui.msg_until && en_st.stopping && ui.msg[0][0] == 'E' && ui.msg[0][1] == 'N' && ui.msg[0][2] == 'D' && !ui.msg[0][3] && now + 200u >= ui.msg_until)
         ui.msg_until = now + 200u;                           /* "END AT BAR END" bleibt bis zur Eins (bis 20.12.: 1,5 s) */
@@ -1475,11 +1652,11 @@ void ui_frame(void)
     if (en_st.stopping) ui.redraw = 1;
     if (en_st.steps != last_steps || en_st.fx_on != last_fx || en_st.part_i != last_part) {
         last_steps = en_st.steps; last_fx = en_st.fx_on; last_part = en_st.part_i;
-        if (ui.view == V_SONG || ui.view == V_DRUM || ui.view == V_DRUM2 || ui.view == V_FX || ui.view == V_PLAY || ui.view == V_GTR || ui.view == V_MIX || ui.view == V_MIX2 || ui.view == V_VOX)
+        if (ui.view == V_SONG || ui.view == V_DRUM || ui.view == V_DRUM2 || ui.view == V_FX || ui.view == V_PLAY || ui.view == V_GTR || ui.view == V_GTR2 || ui.view == V_TONE || ui.view == V_MIX || ui.view == V_MIX2 || ui.view == V_VOX)
             ui.redraw = 1;
     }
     if (ui.view == V_PIC) {
-        if (now - ui.last_draw >= 50u) { ui.last_draw = now; pic_draw(); }
+        if (!ui.dark && now - ui.last_draw >= 50u) { ui.last_draw = now; pic_draw(); }
     } else if (ui.redraw && now - ui.last_draw >= 30u) {
         ui.redraw = 0;
         ui.last_draw = now;

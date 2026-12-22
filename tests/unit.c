@@ -163,7 +163,7 @@ static void theory_tests(void)
         style_set(ST_RAW); par[P_SCALE] = SC_CUSTOM; par[P_CMASK] = 0x0A1; par[P_MINOR] = 0;
         compose(5u);
         check(third_of(0) == 0 && en_chord_quality(0) == 3, "Custom ohne Terz: Powerchord");
-        par[P_MINOR] = 1;
+        par[P_MINOR] = 1; compose(5u);                       /* (1.0: der Moll-Zwang gilt ab dem Bau der Riffs) */
         check(third_of(0) == 3, "Custom ohne Terz, Moll-Zwang an: Moll");
         par[P_MINOR] = 0;
         for (st = 0; st < EN_NSTYLES; st++) {                  /* drei Töne in jedem Stil: alle Riffs bauen sauber */
@@ -778,6 +778,154 @@ static void v09_tests(void)
         snprintf(t, sizeof t, "Lautsprecher: Raw spielt Koerper hoechstens B (Stufe %.2f)", body_now); check(body_now <= 1.0f, t);
     }
 }
+
+/* ------------------------------------------------------------ 1.0: die Fehler aus dem Audit vom 22.12.2026 (K-Nummern) */
+static int32_t w_buf[512];
+static void w_begin(int st, uint32_t seed, int form)     /* ein Song, frisch, ohne Auto-FX */
+{
+    en_init(); fx_on = 0; fx_once_on = 0; bann = 0; key_off = 0; style_set(st); en_set(P_FXAUTO, 0); en_set(P_JOURNEY, 0); en_out(1);
+    nheld = 0; en_st.keys_own = 0; en_new_song_form(seed, form); en_play(1); en_render(w_buf, 256, 4096);
+}
+static float w_run(double secs)                          /* spielt; die Spitze */
+{
+    long n, N = (long)(secs * 44100.0 / 256.0); int i; float m = 0.0f;
+    for (n = 0; n < N; n++) { en_render(w_buf, 256, 4096); for (i = 0; i < 512; i++) { float a = fabsf((float)w_buf[i] / 8388608.0f); if (a > m) m = a; } }
+    return m;
+}
+static uint32_t w_song_hash(void)
+{
+    uint32_t h = 2166136261u; int i; unsigned j;
+    v2_finish();
+    for (i = 0; i < nparts; i++) for (j = 0; j < sizeof(part_t); j++) h = (h ^ ((const uint8_t *)&parts[i])[j]) * 16777619u;
+    for (i = 0; i < 4; i++) for (j = 0; j < sizeof(riff_t); j++) h = (h ^ ((const uint8_t *)&riffs[i])[j]) * 16777619u;
+    return h;
+}
+static const int W_ST[7] = {ST_RAW, ST_ATMO, ST_DSBM, ST_SYMPH, ST_GAZE, ST_ORTHO, ST_NIGHT};
+static void only_channel(int keep)                       /* alle Fader zu bis auf einen; ohne Hall, Wind, Band */
+{
+    static const int F[] = {P_DLVL, P_BLVL, P_GLVL, P_GLVL2, P_LLVL, P_VOX, P_ATMO, P_FXLVL, P_WIND, P_KVLT, P_REV}; unsigned i;
+    for (i = 0; i < sizeof F / sizeof F[0]; i++) if (F[i] != keep) en_set(F[i], 0);
+}
+static void v10_tests(void)
+{
+    char t[160];
+    int i, k, q, ok;
+    /* Songform 2 baut dieselben Songs wie 1 */
+    ok = 1;
+    for (k = 0; k < 7; k++) for (q = 1; q <= 20; q++) { uint32_t h; w_begin(W_ST[k], (uint32_t)q * 977u, 1); h = w_song_hash(); w_begin(W_ST[k], (uint32_t)q * 977u, 2); if (w_song_hash() != h) ok = 0; }
+    check(ok, "Songform 2 (1.0): Teile und Riffs wie Form 1 (140 Songs)");
+    /* K4: der Aufbau gehört dem Song: Chaos, Lead und Fills drehen ändert ihn nicht, auch nicht beim Umbau durch die Skala */
+    {
+        int b[MAXPARTS], n, tr[MAXPARTS];
+        w_begin(ST_RAW, 666, 2); n = nparts; for (i = 0; i < n; i++) { b[i] = parts[i].bars; tr[i] = parts[i].trans; }
+        en_set(P_CHAOS, 0); en_set(P_LEAD, 100); en_set(P_FILLS, 100); en_set(P_SCALE, 1); en_set(P_MINOR, 0); w_run(8.0);
+        ok = n == nparts && cur_mask == en_scale_mask(1); for (i = 0; i < n && ok; i++) if (b[i] != parts[i].bars || tr[i] != parts[i].trans) ok = 0;
+        check(ok && en_st.cs_chaos == 35, "K4: Chaos, Lead, Fills gedreht, dann neue Skala: der Aufbau des Songs bleibt");
+    }
+    /* K4: die Tonart der Reise kommt mit dem Song, auch wenn im selben Block Stil und Grundton wechseln */
+    w_begin(ST_RAW, 666, 2); style_set(ST_ATMO); en_new_song_key(4711, 2, 5); w_run(1.0);
+    check(key_off == 5 && en_st.key_off == 5 && low_root() == en_low_note(par[P_TUNING], par[P_ROOT] + 5), "K4: Favorit mit Tonart +5 nach Stilwechsel");
+    /* K6, K11: ein neuer Song löscht Sprung, Weiter und LOOP; von zwei Wünschen gilt der letzte */
+    w_begin(ST_RAW, 666, 2); w_run(1.0); en_part_req(PT_OUTRO); en_next_part(); en_bann(1); en_new_song(777); w_run(1.5);
+    check(part_i == 0 && !bann && part_req < 0 && !next_req, "K6, K11: neuer Song ohne Sprung und LOOP vom Song davor");
+    w_begin(ST_RAW, 666, 2); w_run(6.0); en_next_part(); en_part_req(PT_B); w_run(2.6);
+    check(parts[part_i].type == PT_B && bar_i > 0, "K6: Weiter, dann Riff B: nur Riff B gilt");
+    /* K8: Zeitpunkte von Tastendrücken würfeln */
+    { uint32_t a[3][4]; int r;
+      for (r = 0; r < 3; r++) { rng_a = 0x2545F491u; entropy = 0; for (i = 0; i < TL_N; i++) tl_hash[i] = 0; en_entropy(r == 2 ? 5001u : 5000u); for (i = 0; i < 4; i++) a[r][i] = new_seed_pick(); }
+      check(!memcmp(a[0], a[1], sizeof a[0]) && a[0][0] != a[2][0] && a[0][1] != a[2][1], "K8: eine Millisekunde später gedrückt: eine andere Songfolge"); }
+    /* K14: Anschläge je Takt beim Halten */
+    {
+        static const int SOLL[4] = {8, 16, 24, 32}; int got[4], g; ok = 1;
+        for (g = 0; g < 4; g++) {
+            w_begin(ST_RAW, 666, 2); en_set(P_TEMPO, 120); en_set(P_KRATE, g); en_set(P_DOUBLE, 0); en_key(53, 1); w_run(1.0);
+            int n = 0, j; long f; for (f = 0; f < 44100L * 4; f += 256) { en_render(w_buf, 256, 4096); for (j = 0; j < ngev[cb][0]; j++) if (!gev[cb][0][j].kind && gev[cb][0][j].op[0] == 2) n++; }
+            got[g] = (n + 1) / 2; en_key(53, 0); w_run(0.1); if (abs(got[g] - SOLL[g]) > 1) ok = 0;
+        }
+        snprintf(t, sizeof t, "K14: Hold 8th, 16th, Sextole, 32nd: %d, %d, %d, %d Anschlaege je Takt", got[0], got[1], got[2], got[3]); check(ok, t);
+    }
+    /* K15: der markierte Akkord ist der, der klingt */
+    {
+        int bad = 0, n = 0;
+        for (k = 0; k < 7; k++) for (q = 0; q < 3; q++) {
+            long f; int last = -1; w_begin(W_ST[k], 5291u + (uint32_t)q * 31u, 2); en_set(P_TEMPO, 240);
+            for (f = 0; f < 44100L * 90; f += 256) { en_render(w_buf, 256, 4096); if (step_abs == last || step_i != 1) continue; last = step_abs; n++; if (pc12(root_now(step_abs) - low_root()) != en_st.chord_root[en_st.chord_i]) bad++; }
+        }
+        snprintf(t, sizeof t, "K15: markierter Akkord = Grundton der Band (%d Takte, %d falsch)", n, bad); check(!bad, t);
+    }
+    /* K17: bei Frenzy 0 schweigt das Schlagzeug, auch an Teilgrenzen, bei Übergängen und beim STOP */
+    {
+        float m = 0.0f;
+        for (q = 0; q < 4; q++) { w_begin(ST_RAW, 666u + (uint32_t)q, 2); en_set(P_RAGE, 0); only_channel(P_DLVL); en_new_song_form(666u + (uint32_t)q, 2); w_run(0.5); { long f; for (f = 0; f < 44100L * 123; f += 256) { if (f / 256 == 44100L * 120 / 256) en_play(0); en_render(w_buf, 256, 4096); if (en_st.mix_lvl[0] > m && f > 44100) m = en_st.mix_lvl[0]; } } }
+        snprintf(t, sizeof t, "K17: Frenzy 0: Pegel des Schlagzeugs in vier Songs hoechstens %.0f", m); check(m == 0.0f, t);
+        w_begin(ST_RAW, 666, 2); only_channel(P_DLVL); check(w_run(8.0) > 0.05f, "K17: Frenzy 50: das Schlagzeug spielt");
+    }
+    /* K18: Nightwatch wählt keine stummen Effekte mehr (Form 2; alte Favoriten wie bisher); der Lead-Pegel zeigt die Glocke */
+    {
+        uint32_t dr = 1u << FX_FILL | 1u << FX_CYMWALL | 1u << FX_TOMS, seen[2] = {0, 0}; int f2;
+        for (f2 = 1; f2 <= 2; f2++) for (q = 0; q < 6; q++) { long f; w_begin(ST_NIGHT, 101u + (uint32_t)q, f2); en_set(P_FXAUTO, 100); for (f = 0; f < 44100L * 120; f += 256) { en_render(w_buf, 256, 4096); seen[f2 - 1] |= fx_on; } }
+        check((seen[0] & dr) && !(seen[1] & dr) && seen[1], "K18: Nightwatch: Auto-FX ohne stumme Schlagzeug-Effekte (Form 1 unveraendert)");
+        int mx = 0; long f; w_begin(ST_NIGHT, 101, 2); for (f = 0; f < 44100L * 25; f += 256) { en_render(w_buf, 256, 4096); if (en_st.mix_lvl[4] > mx) mx = en_st.mix_lvl[4]; }
+        snprintf(t, sizeof t, "K18: Nightwatch: Lead-Pegel zeigt die Glocke (bis %d)", mx); check(mx > 20, t);
+        check(en_fx_silent(FX_FILL) && !en_fx_silent(FX_BELL), "K18: Hinweis nur bei Schlagzeug-Effekten"); w_begin(ST_RAW, 666, 2); check(!en_fx_silent(FX_FILL), "K18: in Raw kein Hinweis");
+    }
+    /* K19: Sleep beim Ausblenden ausgeschaltet oder verlängert: der Pegel kommt zurück */
+    {
+        float a, b; w_begin(ST_NIGHT, 101, 2); en_set(P_SLEEP, 1); w_run(1.0); sample_n = (uint32_t)(44100.0 * 1830.0); w_run(25.0); a = sleep_fade; en_set(P_SLEEP, 0); w_run(2.5); b = sleep_fade;
+        check(a < 0.3f && b == 1.0f, "K19: Sleep Off waehrend des Ausblendens");
+        en_set(P_SLEEP, 1); w_run(20.0); a = sleep_fade; en_set(P_SLEEP, 2); w_run(2.5); check(a < 0.4f && sleep_fade == 1.0f, "K19: Sleep verlaengert waehrend des Ausblendens");
+        en_set(P_SLEEP, 1); w_run(110.0); check(!playing && en_st.asleep, "K19: ungestoert blendet Sleep aus und stoppt");
+    }
+    /* K20: Force min: Gitarre, Fläche und Anzeige wechseln zusammen, danach keine große Terz mehr */
+    {
+        int early, maj0 = 0; uint32_t h; w_begin(ST_SYMPH, 666, 2); en_set(P_MINOR, 1); en_new_song_form(666, 2); w_run(0.5); h = w_song_hash();   /* (so klingt der Song mit Force min von Anfang an) */
+        w_begin(ST_SYMPH, 666, 2); w_run(3.0); for (i = 0; i < 12; i++) maj0 += en_chord_quality(i) == 1;
+        en_set(P_MINOR, 1); en_render(w_buf, 256, 4096); early = 0; for (i = 0; i < 12; i++) early += en_chord_quality(i) == 1;
+        w_run(16.0); check(maj0 > 0 && early == maj0 && min_built && w_song_hash() == h, "K20: Force min: Gitarre, Flaeche und Anzeige wechseln zusammen mit dem naechsten Teil");
+    }
+    /* K21: die erste Fläche nach einem Stilwechsel hat die Terz des neuen Stils */
+    ok = 1;
+    for (k = 0; k < 7; k++) for (q = 0; q < 7; q++) if (k != q) {
+        int16_t r[P_NPARAMS]; long f; float iv; int rel;
+        w_begin(W_ST[k], 666, 2); w_run(0.5); en_style_recipe(W_ST[q], r); for (i = 0; i < P_NPARAMS; i++) if (i != P_FXAUTO) en_stage(i, r[i]); en_stage(P_STYLE, W_ST[q]); en_switch();
+        for (f = 0; f < 44100L * 9 && par[P_STYLE] != W_ST[q]; f += 256) en_render(w_buf, 256, 4096);
+        iv = 12.0f * log2f(pad.f[2] / pad.f[0]); rel = pc12(root_now(step_abs) - low_root());
+        if (par[P_STYLE] != W_ST[q] || fabsf(iv - (float)third_of(rel)) > 0.2f) { ok = 0; printf("     %s -> %s: Terz %.2f, soll %d\n", EN_STYLE_NAME[W_ST[k]], EN_STYLE_NAME[W_ST[q]], iv, third_of(rel)); }
+    }
+    check(ok, "K21: erste Flaeche nach jedem Stilwechsel mit der richtigen Terz (42 Wechsel)");
+    /* K22: der Chor wird beim Loslassen nicht lauter; ab FX 46 bleibt alles wie vorher */
+    {
+        float a, b; w_begin(ST_RAW, 666, 2); only_channel(-1); w_run(8.0); en_fx(FX_CHOIR, 1); a = w_run(2.0); en_fx(FX_CHOIR, 0); b = w_run(2.0);
+        check(a < 1e-4f && b < 1e-4f, "K22: FX 0: der Chor bleibt auch beim Loslassen stumm");
+        w_begin(ST_RAW, 666, 2); only_channel(P_FXLVL); en_set(P_FXLVL, 20); w_run(8.0); en_fx(FX_CHOIR, 1); w_run(1.5); a = w_run(1.0); en_fx(FX_CHOIR, 0); b = w_run(1.0);
+        snprintf(t, sizeof t, "K22: FX 20: gehalten %.3f, danach %.3f", a, b); check(b <= a * 1.05f && b > 0.0f, t);
+    }
+    /* S6: Auto-FX (Form 2) beginnt auf der Eins, der erste nicht immer zur selben Zeit */
+    {
+        int on = 0, off = 0, first[12], nf = 0; ok = 1;
+        for (q = 0; q < 12; q++) {
+            long f; uint32_t was = 0; int got = 0; w_begin(ST_RAW, 101u + (uint32_t)q * 7u, 2); en_set(P_FXAUTO, 20); en_set(P_POOL, 1);
+            for (f = 0; f < 44100L * 100; f += 256) { en_render(w_buf, 256, 4096); uint32_t nw = fx_on & ~was; was = fx_on; if (!nw) continue; if (step_i == 0) on++; else off++; if (!got) { got = 1; first[nf++] = (int)(f / 44100); } }
+        }
+        { int mn = 999, mx = 0; for (i = 0; i < nf; i++) { if (first[i] < mn) mn = first[i]; if (first[i] > mx) mx = first[i]; } snprintf(t, sizeof t, "S6: Auto-FX auf der Eins %d, daneben %d; der erste nach %d bis %d s", on, off, mn, mx); check(on > 12 && !off && mx - mn > 8, t); }
+    }
+    /* S7: angetippt klingt ein Fill einmal */
+    w_begin(ST_RAW, 666, 2); w_run(7.0); en_fx(FX_FILL, 1); en_render(w_buf, 256, 4096); en_fx(FX_FILL, 2); en_render(w_buf, 256, 4096); ok = (fx_on >> FX_FILL) & 1; w_run(2.8); check(ok && !(fx_on >> FX_FILL & 1), "S7: Fill angetippt: laeuft und endet von selbst");
+    w_begin(ST_RAW, 666, 2); w_run(7.0); en_fx(FX_FILL, 1); w_run(5.0); check(fx_on >> FX_FILL & 1, "S7: Fill gehalten: bleibt"); en_fx(FX_FILL, 0); en_render(w_buf, 256, 4096);
+    /* S8: weiter nach STOP: auf der Eins, mit Kick und Crash, im selben Takt */
+    for (q = 0; q < 2; q++) {
+        int pi, bi; w_begin(ST_RAW, 666, 2); w_run(9.0); en_play(0); if (q) { w_run(0.2); en_play(0); } w_run(3.0); ok = !playing; pi = part_i; bi = bar_i; w_run(1.0);
+        en_play(1); en_render(w_buf, 256, 4096); ok = ok && playing && step_i == 0 && part_i == pi && bar_i == bi && crash.env > 0.5f && kick.amp > 0.5f; w_run(0.4);
+        check(ok && step_i > 0, q ? "S8: PLAY nach dem Sofortstopp beginnt den Takt auf der Eins" : "S8: PLAY nach STOP beginnt auf der Eins, mit Kick und Crash");
+    }
+    w_begin(ST_RAW, 666, 2); w_run(0.5); en_play(0); en_render(w_buf, 256, 4096); en_play(0); w_run(1.0); en_play(1); w_run(0.05); check(part_i == 0 && bar_i == 0 && step_abs == 0 && playing, "S8: im ersten Takt gestoppt: der Song beginnt von vorn");
+    /* S11: kein Titel mit einem doppelten Wort */
+    ok = 1; w_begin(ST_RAW, 666, 2);
+    for (k = 0; k < 7; k++) { par[P_STYLE] = (int16_t)W_ST[k]; for (i = 0; i < 3000; i++) { uint32_t sd = new_seed_pick(); if (title_twice(sd, W_ST[k])) ok = 0; } }
+    { int n = 0; for (i = 1; i < 5000; i++) n += title_twice((uint32_t)i * 7919u, 0); snprintf(t, sizeof t, "S11: neue Songs ohne doppeltes Wort im Titel (sonst waeren es %.1f %%)", n / 50.0); check(ok && n > 20, t); }
+    /* K24: KVLT 0 rechnet ohne Division durch null, die Zähler laufen um */
+    w_begin(ST_ATMO, 7335, 2); en_set(P_KVLT, 0); bass.cnt = choir.cnt = vox.cnt = 0xFFFFFF00u; { float m = w_run(4.0); check(m > 0.05f && m < 1.0f, "K24: Zaehler ueber die Grenze, KVLT 0: es klingt weiter"); }
+}
 int main(void)
 {
     float p1 = pitch_of(1.0f), p2 = pitch_of(2.6f);
@@ -805,5 +953,6 @@ int main(void)
     vox_tests();
     v08_tests();
     v09_tests();
+    v10_tests();
     return fails ? 1 : 0;
 }

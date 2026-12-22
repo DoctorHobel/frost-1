@@ -2,7 +2,7 @@
 name = "FROST"                 # die Dateien des Builds: frost.fwsc, frost-X.Y.fwsc
 id_prefix = "FM-1_66"          # Paket-Identität: dev FM-1_6600, Releases FM-1_66XXYYZZ
 usb_manufacturer = "FROST-1"
-usb_product = "FROST-1 BETA"
+usb_product = "FROST-1"
 ble = false                    # kein Funk
 usb_audio_in = true            # das FM-1 über USB aufnehmen
 usb_audio_out = false

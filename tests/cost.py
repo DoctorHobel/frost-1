@@ -59,9 +59,8 @@ def measure():
 def main():
     if not shutil.which("valgrind"):
         if os.environ.get("CI"): sys.exit("cost.py: valgrind fehlt")
-        print("OK   [Rechenlast] nicht gemessen: valgrind fehlt (apt install valgrind)")
-        print("Rechenlast: 0 Befunde (nicht gemessen)")
-        return
+        print("OFFEN [Rechenlast] nicht gemessen: valgrind fehlt (apt install valgrind)")
+        sys.exit(77)                               # (77: ausgelassen, nicht bestanden)
     res = measure()
     if "--update" in sys.argv or not os.path.exists(REF):
         with open(REF, "w") as f: json.dump(res, f, indent=1, ensure_ascii=False); f.write("\n")
