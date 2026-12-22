@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: MPL-2.0
-# FROST-1 BETA: die Firmware auf GitHub bauen. Aus der Vorlage von fm1-base (template/.github/workflows/release.yml),
+# FROST-1: die Firmware auf GitHub bauen. Aus der Vorlage von fm1-base (template/.github/workflows/release.yml),
 # mit dem gemeinsamen FM-1-Builder (zvenson/fm1-build), der JieLis Toolchain und das AC79-SDK holt und die Pakete
 # signiert.
 #
-#   Testbuild: bei jedem Hochladen auf main und von Hand (Actions -> FROST-1 BETA -> Run workflow).
-#              Ergebnis: FROST-1-BETA.fwsc im Artefakt "packages" des Laufs (keine Veröffentlichung).
-#   Release:   von Hand mit einer Version (Actions -> FROST-1 BETA -> Run workflow -> Version, z. B. 0.1-beta)
-#              oder ein Tag wie v0.1-beta. Ergebnis: eine Vorab-Version (Pre-release) mit FROST-1-0.1-beta.fwsc,
-#              der Tag v0.1-beta und die Installationsseite.
-name: FROST-1 BETA
+#   Testbuild: bei jedem Hochladen auf main und von Hand (Actions -> FROST-1 -> Run workflow).
+#              Ergebnis: FROST-1-TEST.fwsc im Artefakt "packages" des Laufs (keine Veröffentlichung).
+#   Release:   von Hand mit einer Version (Actions -> FROST-1 -> Run workflow -> Version, z. B. 0.9.9-rc1)
+#              oder ein Tag wie v1.0. Ergebnis: ein Release mit FROST-1-1.0.fwsc und dem ganzen Quellcode samt
+#              Plattform (mit einem Zusatz wie -rc1: eine Vorab-Version), der Tag und die Installationsseite.
+name: FROST-1
 
 on:
   push:
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version für ein Release, z. B. 0.1-beta (leer: nur Testbuild)'
+        description: 'Version für ein Release, z. B. 0.9.9-rc1 (leer: nur Testbuild)'
         required: false
         default: ''
 
@@ -84,10 +84,11 @@ jobs:
           cp "app/build/$pkg-$version.fwsc" "build/release-assets/FROST-1-$version.fwsc"
           cp "app/build/$pkg.bin" "build/release-assets/FROST-1-$version-app.bin"
           cp "app/build/$pkg-$version.fwsc" "app/build/$pkg.fwsc"
+          sh tools/source_zip.sh "$version" "build/release-assets/FROST-1-$version-source.zip"   # (baut auch ohne GitHub)
         else
           ./build.sh
-          cp "app/build/$pkg.fwsc" build/release-assets/FROST-1-BETA.fwsc
-          cp "app/build/$pkg.bin" build/release-assets/FROST-1-BETA-app.bin
+          cp "app/build/$pkg.fwsc" build/release-assets/FROST-1-TEST.fwsc
+          cp "app/build/$pkg.bin" build/release-assets/FROST-1-TEST-app.bin
         fi
         cp app/build/firmware.json build/release-assets/
       test: |
