@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+Same firmware as 1.0. Only its internal package number changed: The Firmware Hub had already given the number of 1.0 to another firmware and showed 0.6-beta instead.
+
 ## 1.0
 
 Your album, styles and settings carry over. Songs you already stored sound the same as before.

@@ -81,6 +81,7 @@ jobs:
         version=${version#v}
         if [[ -n "$version" ]]; then
           ./build.sh --release "$version"
+          python3 tests/identity.py "app/build/$pkg-$version.fwsc" "$version"   # (sonst nimmt der Hub das Release nicht)
           cp "app/build/$pkg-$version.fwsc" "build/release-assets/FROST-1-$version.fwsc"
           cp "app/build/$pkg.bin" "build/release-assets/FROST-1-$version-app.bin"
           cp "app/build/$pkg-$version.fwsc" "app/build/$pkg.fwsc"

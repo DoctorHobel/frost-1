@@ -16,6 +16,9 @@ cd "$(dirname "$0")/.."
 PY="${PYTHON:-python3}"
 "$PY" -c 'import numpy' 2>/dev/null || "$PY" -m pip install -q numpy
 
+echo "== tests/identity.py"
+"$PY" tests/identity.py
+
 echo "== tests/unit.c"
 mkdir -p app/build
 cc -O2 -DEN_HOST -Iapp/dsp -Ibase/include -o app/build/unit tests/unit.c -lm

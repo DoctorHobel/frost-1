@@ -44,3 +44,5 @@ The simulator's `reboot` keeps part of the memory. To test storage, use `flash_d
 ## Release
 
 *Actions* → *FROST-1* → *Run workflow* with a version such as `1.0`. A suffix such as `-rc1` makes it a pre-release. The release contains the signed package and a ZIP with the full source including the platform, built by `tools/source_zip.sh`. The version of fm1-base is pinned in `tools/get_base.sh`.
+
+**Package identity:** every release identifies itself as `FM-1_6600XYZZ`: X.Y in two digits, Z in two digits (1.0.1 is `FM-1_66001001`). The Firmware Hub refuses a release whose number belongs to another firmware, and then offers an old version. `FM-1_6601....` belongs to J6. X and Y must stay below 10. `tests/identity.py` checks this before a release is published. Before you change the numbering, check the new number at https://thefirmwarehub.com/submit/#check.

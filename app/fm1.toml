@@ -1,6 +1,7 @@
 # FROST-1: die Build-Einstellungen (fm1-base tools/build.py: ./build.sh)
 name = "FROST"                 # die Dateien des Builds: frost.fwsc, frost-X.Y.fwsc
-id_prefix = "FM-1_66"          # Paket-Identität: dev FM-1_6600, Releases FM-1_66XXYYZZ
+id_prefix = "FM-1_66"          # Paket-Identität: dev FM-1_6600, Releases FM-1_6600XYZZ (1.0.1: FM-1_66001001)
+id_compact = true              # Haupt- und Nebenversion in zwei Ziffern (patches/): FM-1_6601.. gehört beim Hub der Firmware J6
 usb_manufacturer = "FROST-1"
 usb_product = "FROST-1"
 ble = false                    # kein Funk

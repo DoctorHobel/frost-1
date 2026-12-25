@@ -1,0 +1,31 @@
+diff --git a/tools/build.py b/tools/build.py
+index 2d755a7..99b8f1a 100755
+--- a/tools/build.py
++++ b/tools/build.py
+@@ -457,6 +457,17 @@ SDK_SHA256 = {
+ }
+ 
+ PRODUCT = None                      # package identity (fm1.toml id_prefix; see main)
++
++
++def release_digits(major, minor, patch, compact=False):
++    """the six digits after id_prefix. Plain: XXYYZZ. id_compact = true (FROST-1): 00, major and minor as one number,
++    patch (1.0.1 -> 001001, 0.9.2 -> 000902 as before), so every release keeps the same first digits: another
++    firmware on thefirmwarehub.com owns the same prefix followed by 01"""
++    if not compact:
++        return "%02d%02d%02d" % (major, minor, patch)
++    if major > 9 or minor > 9:
++        raise SystemExit(f"--release {major}.{minor}: id_compact needs major and minor below 10")
++    return "00%d%d%02d" % (major, minor, patch)
+ VERSION = None                      # APP_VERSION for release builds (default: "DEV", device/unity.c)
+ RELEASE = None                      # --release X.Y as given: the release's file names (NAME-X.Y.fwsc, NAME-X.Y.rfm1)
+ BLE = False                         # fm1.toml ble = true, unless --no-ble
+@@ -2468,7 +2479,7 @@ def main():
+         m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{1,2}))?(-[A-Za-z0-9]+)?", a.release)
+         if not m:
+             raise SystemExit(f"--release {a.release}: use X.Y[.Z][-suffix], up to two digits each")
+-        PRODUCT = prefix + "%02d%02d%02d" % (int(m[1]), int(m[2]), int(m[3] or 0))
++        PRODUCT = prefix + release_digits(int(m[1]), int(m[2]), int(m[3] or 0), CONF.get("id_compact"))
+         VERSION = a.release.upper()
+         RELEASE = a.release
+         name = f"{STEM}-{a.release}.fwsc"
